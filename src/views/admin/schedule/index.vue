@@ -5012,14 +5012,23 @@ function resetPoolPick() {
   for (const e of autoEntries.value) poolPick[e.key] = true;
 }
 
-/* ---------- 逐节单双周（2026-11-19 业主口径）----------
- * 「该课程的每节课都可以设置单双周」：一门课每周 N 节，第 i 节可以单独定 每周/单周/双周。
- * 例：每周 2 节，第 1 节每周、第 2 节单周 ⇒ 单周上 2 节、双周只上 1 节。
- * ★ 取值按签（entry.key）存，长度 = 该课排课设置里的「每周节次」；
- *   打开弹窗时回填开课记录里上次存的方案（course_offering.week_patterns），不必每轮重选。
+/* ---------- 单双周（2026-11-30 业主口径：一个勾选 + 两列）----------
+ * 2026-11-19 那版是「逐节下拉 每周/单周/双周」：一门课每周 2 节就要连点两次下拉，业主嫌绕。
+ * 现在收成一个勾选——勾上后就地展开两列，直接填「单周上几节 / 双周上几节」。
+ * 例：每周 2 节、单周 1 节、双周 2 节 ⇒ 第 1 节每周 + 第 2 节双周（落库 week_patterns = "all,even"）。
+ *
+ * ★ 落库口径**没变**，只是录入方式从「逐节」换成「按周」：
+ *   两边都上的节 = min(单,双) 记 all，多出来的分别记 odd / even，长度 = max(单,双)。
+ * ★ 必须有一边等于「每周节次」：后端会按 lessonsPerWeek 把短的方案补齐成 all，
+ *   若两边都少于 N，剩下那几节会变成每周都上，和用户选的完全对不上 ⇒ 前端直接拦住不让排。
  * ★ 只作用于自动排课；手动拖排/新增课次那边的「单双周重复」是另一套（按课次生成），互不影响。 */
 type WeekPattern = 'all' | 'odd' | 'even';
 const autoPatterns = reactive<Record<string, WeekPattern[]>>({});
+/** 该签是否启用单双周（勾选态）。不勾 = 每周 N 节，行为与改动前完全一致 */
+const autoParityOn = reactive<Record<string, boolean>>({});
+/** 勾选后两列的值：单周上几节 / 双周上几节（取值 0..每周节次） */
+const autoOddCount = reactive<Record<string, number>>({});
+const autoEvenCount = reactive<Record<string, number>>({});
 
 /**
  * 该签真正的开课记录（教学班）。
@@ -5042,8 +5051,34 @@ function slotsOf(e: PoolEntry): number {
   return Math.min(7, Math.max(1, Number(off?.lessonsPerWeek ?? 1)));
 }
 
+/** 逐节方案 → 两列数值（单周共几节 / 双周共几节）。all 两周边都上，各算一次 */
+function patternsToParity(arr: WeekPattern[]) {
+  let all = 0;
+  let odd = 0;
+  let even = 0;
+  for (const v of arr) {
+    if (v === 'odd') odd++;
+    else if (v === 'even') even++;
+    else all++;
+  }
+  return { odd: all + odd, even: all + even };
+}
+
+/** 两列数值 → 逐节方案（落库口径）。两边都上的记 all，多出来的分别记 odd / even */
+function parityToPatterns(oddN: number, evenN: number): WeekPattern[] {
+  const both = Math.min(oddN, evenN);
+  const arr: WeekPattern[] = [];
+  for (let i = 0; i < both; i++) arr.push('all');
+  for (let i = both; i < oddN; i++) arr.push('odd');
+  for (let i = both; i < evenN; i++) arr.push('even');
+  return arr;
+}
+
 /** 打开弹窗时把每张签的单双周补齐 / 回填（长度对齐每周节次） */
 function resetAutoPatterns() {
+  for (const k of Object.keys(autoParityOn)) delete autoParityOn[k];
+  for (const k of Object.keys(autoOddCount)) delete autoOddCount[k];
+  for (const k of Object.keys(autoEvenCount)) delete autoEvenCount[k];
   for (const e of autoEntries.value) {
     const n = slotsOf(e);
     const off = offeringOf(e);
@@ -5051,25 +5086,77 @@ function resetAutoPatterns() {
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
-    autoPatterns[e.key] = Array.from({ length: n }, (_, i) => {
+    const arr = Array.from({ length: n }, (_, i) => {
       const v = stored[i];
       return v === 'odd' || v === 'even' ? (v as WeekPattern) : 'all';
     });
+    autoPatterns[e.key] = arr;
+    // 有隔周节次才算「启用」：全 all 的课勾选框保持不勾（否则一打开弹窗满屏都是展开面板）
+    const p = patternsToParity(arr);
+    const on = p.odd !== n || p.even !== n;
+    autoParityOn[e.key] = on;
+    autoOddCount[e.key] = on ? p.odd : Math.max(0, n - 1);
+    autoEvenCount[e.key] = on ? p.even : n;
   }
 }
 
-/** 行内按钮文案：「每周×2」/「1 节单周」——弹窗里空间有限，只给结论，明细点开看 */
-function patternText(e: PoolEntry) {
+/** 勾 / 取消「单双周」。勾上时给一组能直接排的默认值，不用用户先调两次下拉 */
+function toggleParity(e: PoolEntry, on: boolean) {
+  const n = slotsOf(e);
+  autoParityOn[e.key] = on;
+  if (!on) {
+    autoOddCount[e.key] = n;
+    autoEvenCount[e.key] = n;
+    autoPatterns[e.key] = Array.from({ length: n }, () => 'all' as WeekPattern);
+    return;
+  }
+  // 默认「单周比双周少一节」——正是业主举的例子（单周 1 节 / 双周 2 节）；
+  // 每周只有 1 节时降到 0/1，勾上就能立刻看出差别
+  const odd = Math.max(0, n - 1);
+  autoOddCount[e.key] = odd;
+  autoEvenCount[e.key] = n;
+  autoPatterns[e.key] = parityToPatterns(odd, n);
+}
+
+/** 两列任一改动 ⇒ 重新折算逐节方案并夹到合法区间 */
+function syncParity(e: PoolEntry, which: 'odd' | 'even', v: number) {
+  const n = slotsOf(e);
+  const clamp = (x: number) => Math.min(n, Math.max(0, Math.round(Number(x) || 0)));
+  if (which === 'odd') autoOddCount[e.key] = clamp(v);
+  else autoEvenCount[e.key] = clamp(v);
+  autoPatterns[e.key] = parityToPatterns(autoOddCount[e.key] ?? n, autoEvenCount[e.key] ?? n);
+}
+
+/**
+ * 单双周是否配得能排（空串 = 合法）。
+ * ★ 核心那条是「至少一边要等于每周节次」：两边都少，后端会把缺的节补齐成 all，
+ *   单周/双周最终上的节数就不是用户填的数了，这里必须提前拦，不能等排完才发现。
+ */
+function parityInvalid(e: PoolEntry): string {
+  if (!autoParityOn[e.key]) return '';
+  const n = slotsOf(e);
+  const o = autoOddCount[e.key] ?? n;
+  const ev = autoEvenCount[e.key] ?? n;
+  if (!o && !ev) return '单周、双周都是 0 节，这门课排不出课次';
+  if (Math.max(o, ev) > n) return `单双周各自都不能超过每周 ${n} 节`;
+  if (Math.max(o, ev) < n) return `还差 ${n - Math.max(o, ev)} 节没分配周次：单周或双周至少有一边要排满每周 ${n} 节`;
+  return '';
+}
+
+/** 落库明细（只读）：第 1 节每周 · 第 2 节双周 —— 让业主看清两列到底写成了什么 */
+function patternDetail(e: PoolEntry): string {
+  const NAME: Record<WeekPattern, string> = { all: '每周', odd: '单周', even: '双周' };
   const arr = autoPatterns[e.key] ?? [];
-  if (!arr.length) return '每周';
-  const odd = arr.filter((v) => v === 'odd').length;
-  const even = arr.filter((v) => v === 'even').length;
-  if (!odd && !even) return `每周×${arr.length}`;
-  const bits: string[] = [];
-  if (odd) bits.push(`${odd} 节单周`);
-  if (even) bits.push(`${even} 节双周`);
-  if (arr.length - odd - even) bits.push(`${arr.length - odd - even} 节每周`);
-  return bits.join('·');
+  return arr.map((v, i) => `第 ${i + 1} 节 ${NAME[v]}`).join(' · ');
+}
+
+/** 行内文案：不勾 = 「每周 2 节」；勾了 = 「单 1 · 双 2」——空间有限，只给结论，明细在展开面板里 */
+function patternText(e: PoolEntry) {
+  const n = slotsOf(e);
+  if (!autoParityOn[e.key]) return `每周 ${n} 节`;
+  const o = autoOddCount[e.key] ?? n;
+  const ev = autoEvenCount[e.key] ?? n;
+  return `单 ${o} · 双 ${ev}`;
 }
 
 function pickAllEntries(v: boolean) {
@@ -5303,6 +5390,13 @@ async function runAuto() {
   if (autoRunning.value) return;
   if (!autoSelected.value.length) {
     ElMessage.warning(autoEntries.value.length ? '一门课都没勾选，先在「参与排课」里勾上要排的课' : '没有可排的课');
+    return;
+  }
+  // 单双周先体检（2026-11-30）：两边都没排满每周节次的话，落库方案会被后端补齐成 all，
+  // 排出来的节数和用户填的不一样——宁可现在拦下，也不要把错的方案写进课表
+  const badParity = autoSelected.value.find((e) => parityInvalid(e));
+  if (badParity) {
+    ElMessage.warning(`「${badParity.courseName}」的单双周没配好：${parityInvalid(badParity)}`);
     return;
   }
   autoRunning.value = true;
@@ -7303,54 +7397,81 @@ watch(
               <el-button link size="small" :disabled="!autoSelected.length" @click="pickAllEntries(false)">清空</el-button>
             </span>
           </div>
-          <div style="max-height: 168px; overflow-y: auto">
-            <div
-              v-for="e in autoEntries"
-              :key="'pk-' + e.key"
-              style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px"
-            >
-              <el-checkbox
-                :model-value="poolPick[e.key] !== false"
-                size="small"
-                style="flex: none"
-                @change="poolPick[e.key] = !!$event"
-              />
-              <span
-                class="small"
-                :title="`${e.courseName}${e.teacherName ? ' · ' + e.teacherName : ''}${e.inSchedule ? ' · 课程已在课表（勾选会重复排课）' : ''}`"
-                :style="{
-                  flex: '1 1 auto',
-                  minWidth: 0,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  opacity: poolPick[e.key] === false ? 0.4 : 1,
-                  textDecoration: poolPick[e.key] === false ? 'line-through' : 'none'
-                }"
-              >{{ e.courseName }}</span>
-              <span v-if="e.inSchedule" class="badge badge-warning" style="flex: none">已在课表</span>
-              <!-- 逐节单双周（2026-11-19）：点开按「第 1 节 / 第 2 节 …」分别设每周-单周-双周 -->
-              <el-popover placement="top-end" :width="250" trigger="click">
-                <template #reference>
-                  <el-button size="small" style="flex: none; min-width: 78px" :disabled="poolPick[e.key] === false">
-                    {{ patternText(e) }}
-                  </el-button>
-                </template>
-                <div class="pat-head">单双周（按每周第几节设）</div>
-                <div
-                  v-for="(p, i) in autoPatterns[e.key] ?? []"
-                  :key="`pat-${e.key}-${i}`"
-                  class="pat-row"
+          <div style="max-height: 220px; overflow-y: auto">
+            <div v-for="e in autoEntries" :key="'pk-' + e.key" class="pick-item">
+              <div class="pick-line">
+                <el-checkbox
+                  :model-value="poolPick[e.key] !== false"
+                  size="small"
+                  style="flex: none"
+                  @change="poolPick[e.key] = !!$event"
+                />
+                <span
+                  class="small"
+                  :title="`${e.courseName}${e.teacherName ? ' · ' + e.teacherName : ''}${e.inSchedule ? ' · 课程已在课表（勾选会重复排课）' : ''}`"
+                  :style="{
+                    flex: '1 1 auto',
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    opacity: poolPick[e.key] === false ? 0.4 : 1,
+                    textDecoration: poolPick[e.key] === false ? 'line-through' : 'none'
+                  }"
+                >{{ e.courseName }}</span>
+                <span v-if="e.inSchedule" class="badge badge-warning" style="flex: none">已在课表</span>
+                <!-- 单双周（2026-11-30 业主口径）：勾上才展开下面两列，不勾就是每周 N 节，与原来一致 -->
+                <el-checkbox
+                  :model-value="!!autoParityOn[e.key]"
+                  size="small"
+                  class="parity-switch"
+                  :disabled="poolPick[e.key] === false"
+                  style="flex: none"
+                  @change="toggleParity(e, !!$event)"
                 >
-                  <span class="small">第 {{ i + 1 }} 节</span>
-                  <el-select v-model="autoPatterns[e.key][i]" size="small" style="width: 96px">
-                    <el-option label="每周" value="all" />
-                    <el-option label="单周" value="odd" />
-                    <el-option label="双周" value="even" />
+                  单双周
+                </el-checkbox>
+                <span class="small muted" style="flex: none; min-width: 64px; text-align: right">{{ patternText(e) }}</span>
+              </div>
+              <!-- 两列：单周节数 / 双周节数。取值 0..每周节次，至少一边要排满（见 parityInvalid） -->
+              <div v-if="autoParityOn[e.key]" class="parity-panel">
+                <div class="parity-col">
+                  <span class="small muted">单周</span>
+                  <el-select
+                    :model-value="autoOddCount[e.key]"
+                    size="small"
+                    style="width: 78px"
+                    @update:model-value="syncParity(e, 'odd', Number($event))"
+                  >
+                    <el-option
+                      v-for="n in slotsOf(e) + 1"
+                      :key="`odd-${e.key}-${n}`"
+                      :label="`${n - 1} 节`"
+                      :value="n - 1"
+                    />
                   </el-select>
                 </div>
-                <div class="pat-tip">单周 = 第 1/3/5… 周，双周 = 第 2/4/6… 周（按学期起点算）</div>
-              </el-popover>
+                <div class="parity-col">
+                  <span class="small muted">双周</span>
+                  <el-select
+                    :model-value="autoEvenCount[e.key]"
+                    size="small"
+                    style="width: 78px"
+                    @update:model-value="syncParity(e, 'even', Number($event))"
+                  >
+                    <el-option
+                      v-for="n in slotsOf(e) + 1"
+                      :key="`even-${e.key}-${n}`"
+                      :label="`${n - 1} 节`"
+                      :value="n - 1"
+                    />
+                  </el-select>
+                </div>
+                <div class="parity-note">
+                  <span v-if="parityInvalid(e)" class="parity-warn">{{ parityInvalid(e) }}</span>
+                  <span v-else class="muted">{{ patternDetail(e) }}（单周 = 第 1/3/5… 周，双周 = 第 2/4/6… 周）</span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -9106,27 +9227,45 @@ watch(
   line-height: 1.6;
 }
 
-/* 自动排课弹窗里的「逐节单双周」浮层（2026-11-19）：
-   每行「第 N 节 + 每周/单周/双周」，行距压紧，5 行也不会把浮层撑高 */
-.pat-head {
-  margin-bottom: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-1, #1f2937);
+/* 自动排课「参与排课」的单双周（2026-11-30）：一个勾选 + 勾开后的两列，
+   取代 2026-11-19 那个「逐节下拉」浮层——一门课每周 2 节要点两次下拉，太绕 */
+.pick-item + .pick-item {
+  margin-top: 6px;
 }
-.pat-row {
+.pick-line {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 6px;
+  gap: 8px;
 }
-.pat-tip {
-  margin-top: 8px;
+.parity-switch {
+  margin-right: 0;
+}
+.parity-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 6px 0 2px 24px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2, #e5e7eb);
+  border-radius: 8px;
+  background: var(--bg-2, #f9fafb);
+}
+.parity-col {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.parity-note {
+  flex: 1 1 100%;
+  min-width: 0;
   font-size: 11.5px;
   line-height: 1.6;
   text-align: left;
-  color: var(--text-3, #6b7280);
+}
+.parity-warn {
+  color: var(--danger-600, #dc2626);
 }
 </style>
 
