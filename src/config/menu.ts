@@ -1,5 +1,5 @@
 /**
- * 管理端左侧菜单（14 项 / 5 组）
+ * 管理端左侧菜单（13 项 / 5 组）
  * -----------------------------------------------------------------------------
  * 前 10 项口径取自原型 `UI/ui-prototype/assets/shell.js` 里的 MENUS.admin：
  *   标题、图标名（lucide 的 data-lucide 名）与顺序**逐项照抄**，不自行改写。
@@ -45,7 +45,7 @@ export const ADMIN_MENUS: AdminMenuItem[] = [
   { path: '/admin/courses', title: '课程总览', icon: 'book-open', group: '教学资源' },
   // ★ 2026-11-10：题库 / 知识库都挂在基础课程上（不挂学期），所以紧邻课程总览。
   { path: '/admin/questions', title: '题库管理', icon: 'file-text', group: '教学资源' },
-  { path: '/admin/knowledge', title: '知识库管理', icon: 'layers', group: '教学资源' },
+  // ★ 2026-11-30 业主口径：「知识库管理」页面不要了 —— 菜单项摘除（页面与 api 一并删除）。
   { path: '/admin/schedule', title: '智能排课', icon: 'calendar-days', group: '教学资源' },
 
   { path: '/admin/analytics', title: '全校学情', icon: 'bar-chart-3', group: '学情与巡查' },

@@ -3698,6 +3698,12 @@ async function submitConfigOnly() {
   // 课程配置模式：节次铺不进学期窗口（每周节数太少/起始周太靠后）说明撞到学期/教学周上限，
   // 存下去会变成「配置说 24 节次、实际只能排 18 节次」，这里直接拦住。
   // 放在「选课/选教师」之前：这是纯节奏问题，先让用户把节奏调对，别再依次报一串必填。
+  // 单双周配错时先拦（2026-11-30）：两边都没排满每周节次的话，后端会把短的方案补齐成 all，
+  // 排出来的节数和用户填的不是一回事——不能让它先落库。
+  if (cfgParityError.value) {
+    ElMessage.warning(`单双周没配好：${cfgParityError.value}`);
+    return;
+  }
   if (cfgOverflowLessons.value > 0) {
     ElMessage.warning(
       `本课 ${cfgCourseHours.value} 学时（${cfgLessonCount.value} 节次）在本学期排不下：第 ${repeatForm.weekFrom}~${cfgWeekTo.value} 周最多 ${cfgWindowCapacity.value} 节次，还差 ${cfgOverflowLessons.value} 节次——请加大每周节数、把隔周节次改回「每周」，或把起始周提前`
@@ -4527,11 +4533,48 @@ function normalizeCfgPatterns(len = cfgPerWeek.value) {
   if (out.join(',') !== cfgPatterns.value.join(',')) cfgPatterns.value = out;
   return out;
 }
-/** 改第 i 节的重复方式（每周/单周/双周）⇒ 结束周与「还差多少节次」立刻重算 */
-function setCfgPattern(i: number, v: string) {
-  const out = patternsOf(cfgPerWeek.value);
-  if (i >= 0 && i < out.length) out[i] = v === 'odd' || v === 'even' ? v : 'all';
-  cfgPatterns.value = out;
+/* 「单双周」勾选 + 两列（2026-11-30 业主口径：设置入口放回「课程配置」）
+ * ★ 单一真值仍是 cfgPatterns（落库写的就是它）：勾选态与两列数值全部从它**派生**，
+ *   不在旁边另存一份数字 —— 否则「勾选框 / 两个下拉 / 要保存的数组」三处必然有一天不同步。
+ * ★ 必须有一边等于每周节次：后端会把长度不足的方案补齐成 all，两边都少就会凭空多出「每周都上」的节。 */
+const cfgParityStat = computed(() => patternsToParity(patternsOf(cfgPerWeek.value)));
+const cfgOddSlots = computed(() => cfgParityStat.value.odd);
+const cfgEvenSlots = computed(() => cfgParityStat.value.even);
+const cfgParityOn = computed(() => {
+  const n = cfgPerWeek.value;
+  return cfgParityStat.value.odd !== n || cfgParityStat.value.even !== n;
+});
+const cfgParityError = computed(() => {
+  if (!cfgParityOn.value) return '';
+  const n = cfgPerWeek.value;
+  const { odd, even } = cfgParityStat.value;
+  if (!odd && !even) return '单周、双周都是 0 节，这门课排不出课次';
+  if (Math.max(odd, even) < n) {
+    return `还差 ${n - Math.max(odd, even)} 节没分配周次：单周或双周至少有一边要排满每周 ${n} 节`;
+  }
+  return '';
+});
+const cfgParityHint = computed(() =>
+  cfgParityOn.value
+    ? `单周上 ${cfgOddSlots.value} 节 · 双周上 ${cfgEvenSlots.value} 节（单周 = 第 1/3/5… 周，双周 = 第 2/4/6… 周）`
+    : `每周 ${cfgPerWeek.value} 节`
+);
+/** 勾 / 取消单双周：勾上默认「单周比双周少一节」——业主的例子正是单 1 / 双 2 */
+function setCfgParityOn(on: boolean) {
+  const n = cfgPerWeek.value;
+  cfgPatterns.value = on
+    ? parityToPatterns(Math.max(0, n - 1), n)
+    : Array.from({ length: n }, () => 'all' as WeekPattern);
+  syncCfgWeekToFromLessons();
+}
+/** 改某一列 ⇒ 折算回逐节方案，结束周与「还差多少节次」立刻重算 */
+function setCfgParitySlot(which: 'odd' | 'even', v: number) {
+  const n = cfgPerWeek.value;
+  const clamp = (x: number) => Math.min(n, Math.max(0, Math.round(Number(x) || 0)));
+  const cur = cfgParityStat.value;
+  const odd = which === 'odd' ? clamp(v) : clamp(cur.odd);
+  const even = which === 'even' ? clamp(v) : clamp(cur.even);
+  cfgPatterns.value = parityToPatterns(odd, even);
   syncCfgWeekToFromLessons();
 }
 /** 节奏文案（2026-11-27）：全「每周」写「每周 2 节」；有隔周就写成「每周 2 节（1 节每周 · 1 节双周）」，
@@ -5015,20 +5058,18 @@ function resetPoolPick() {
 /* ---------- 单双周（2026-11-30 业主口径：一个勾选 + 两列）----------
  * 2026-11-19 那版是「逐节下拉 每周/单周/双周」：一门课每周 2 节就要连点两次下拉，业主嫌绕。
  * 现在收成一个勾选——勾上后就地展开两列，直接填「单周上几节 / 双周上几节」。
- * 例：每周 2 节、单周 1 节、双周 2 节 ⇒ 第 1 节每周 + 第 2 节双周（落库 week_patterns = "all,even"）。
  *
- * ★ 落库口径**没变**，只是录入方式从「逐节」换成「按周」：
- *   两边都上的节 = min(单,双) 记 all，多出来的分别记 odd / even，长度 = max(单,双)。
+ * ★ 2026-11-30 二次修订（业主原话：「这个应该在课程配置里面选吧」）：录入入口**只留在「课程配置」弹窗**，
+ *   本弹窗改成只读展示。原因：自动排课弹窗里改只影响这一轮（不落课程配置），
+ *   用户以为改了课的节奏，实际课程里还是老方案，下次排课又变回去 —— 两处入口必然打架。
+ *
+ * ★ 落库口径：week_patterns 逗号串，第 i 项 = 每周第 i 节；all = 两边都上、odd = 只单周、even = 只双周。
+ *   两列数值 → min(单,双) 记 all，多出来的分别记 odd / even，长度 = max(单,双)。
  * ★ 必须有一边等于「每周节次」：后端会按 lessonsPerWeek 把短的方案补齐成 all，
- *   若两边都少于 N，剩下那几节会变成每周都上，和用户选的完全对不上 ⇒ 前端直接拦住不让排。
- * ★ 只作用于自动排课；手动拖排/新增课次那边的「单双周重复」是另一套（按课次生成），互不影响。 */
+ *   两边都少就会凭空多出「每周都上」的节，和用户填的对不上 ⇒ 课程配置那边直接拦。
+ */
 type WeekPattern = 'all' | 'odd' | 'even';
 const autoPatterns = reactive<Record<string, WeekPattern[]>>({});
-/** 该签是否启用单双周（勾选态）。不勾 = 每周 N 节，行为与改动前完全一致 */
-const autoParityOn = reactive<Record<string, boolean>>({});
-/** 勾选后两列的值：单周上几节 / 双周上几节（取值 0..每周节次） */
-const autoOddCount = reactive<Record<string, number>>({});
-const autoEvenCount = reactive<Record<string, number>>({});
 
 /**
  * 该签真正的开课记录（教学班）。
@@ -5045,14 +5086,14 @@ function offeringOf(e: PoolEntry): OfferingBrief | undefined {
   return list[0];
 }
 
-/** 该签对应的「每周几节」——自动排课按它铺课，所以单双周也按它给几行 */
+/** 该签对应的「每周几节」——自动排课按它铺课 */
 function slotsOf(e: PoolEntry): number {
   const off = offeringOf(e);
   return Math.min(7, Math.max(1, Number(off?.lessonsPerWeek ?? 1)));
 }
 
 /** 逐节方案 → 两列数值（单周共几节 / 双周共几节）。all 两周边都上，各算一次 */
-function patternsToParity(arr: WeekPattern[]) {
+function patternsToParity(arr: readonly WeekPattern[]) {
   let all = 0;
   let odd = 0;
   let even = 0;
@@ -5074,11 +5115,8 @@ function parityToPatterns(oddN: number, evenN: number): WeekPattern[] {
   return arr;
 }
 
-/** 打开弹窗时把每张签的单双周补齐 / 回填（长度对齐每周节次） */
+/** 打开弹窗时按库里 week_patterns 回填（长度对齐每周节次），只为展示 */
 function resetAutoPatterns() {
-  for (const k of Object.keys(autoParityOn)) delete autoParityOn[k];
-  for (const k of Object.keys(autoOddCount)) delete autoOddCount[k];
-  for (const k of Object.keys(autoEvenCount)) delete autoEvenCount[k];
   for (const e of autoEntries.value) {
     const n = slotsOf(e);
     const off = offeringOf(e);
@@ -5086,77 +5124,26 @@ function resetAutoPatterns() {
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
-    const arr = Array.from({ length: n }, (_, i) => {
+    autoPatterns[e.key] = Array.from({ length: n }, (_, i) => {
       const v = stored[i];
       return v === 'odd' || v === 'even' ? (v as WeekPattern) : 'all';
     });
-    autoPatterns[e.key] = arr;
-    // 有隔周节次才算「启用」：全 all 的课勾选框保持不勾（否则一打开弹窗满屏都是展开面板）
-    const p = patternsToParity(arr);
-    const on = p.odd !== n || p.even !== n;
-    autoParityOn[e.key] = on;
-    autoOddCount[e.key] = on ? p.odd : Math.max(0, n - 1);
-    autoEvenCount[e.key] = on ? p.even : n;
   }
 }
 
-/** 勾 / 取消「单双周」。勾上时给一组能直接排的默认值，不用用户先调两次下拉 */
-function toggleParity(e: PoolEntry, on: boolean) {
-  const n = slotsOf(e);
-  autoParityOn[e.key] = on;
-  if (!on) {
-    autoOddCount[e.key] = n;
-    autoEvenCount[e.key] = n;
-    autoPatterns[e.key] = Array.from({ length: n }, () => 'all' as WeekPattern);
-    return;
-  }
-  // 默认「单周比双周少一节」——正是业主举的例子（单周 1 节 / 双周 2 节）；
-  // 每周只有 1 节时降到 0/1，勾上就能立刻看出差别
-  const odd = Math.max(0, n - 1);
-  autoOddCount[e.key] = odd;
-  autoEvenCount[e.key] = n;
-  autoPatterns[e.key] = parityToPatterns(odd, n);
-}
-
-/** 两列任一改动 ⇒ 重新折算逐节方案并夹到合法区间 */
-function syncParity(e: PoolEntry, which: 'odd' | 'even', v: number) {
-  const n = slotsOf(e);
-  const clamp = (x: number) => Math.min(n, Math.max(0, Math.round(Number(x) || 0)));
-  if (which === 'odd') autoOddCount[e.key] = clamp(v);
-  else autoEvenCount[e.key] = clamp(v);
-  autoPatterns[e.key] = parityToPatterns(autoOddCount[e.key] ?? n, autoEvenCount[e.key] ?? n);
-}
-
-/**
- * 单双周是否配得能排（空串 = 合法）。
- * ★ 核心那条是「至少一边要等于每周节次」：两边都少，后端会把缺的节补齐成 all，
- *   单周/双周最终上的节数就不是用户填的数了，这里必须提前拦，不能等排完才发现。
- */
-function parityInvalid(e: PoolEntry): string {
-  if (!autoParityOn[e.key]) return '';
-  const n = slotsOf(e);
-  const o = autoOddCount[e.key] ?? n;
-  const ev = autoEvenCount[e.key] ?? n;
-  if (!o && !ev) return '单周、双周都是 0 节，这门课排不出课次';
-  if (Math.max(o, ev) > n) return `单双周各自都不能超过每周 ${n} 节`;
-  if (Math.max(o, ev) < n) return `还差 ${n - Math.max(o, ev)} 节没分配周次：单周或双周至少有一边要排满每周 ${n} 节`;
-  return '';
-}
-
-/** 落库明细（只读）：第 1 节每周 · 第 2 节双周 —— 让业主看清两列到底写成了什么 */
+/** 落库明细（只读）：第 1 节每周 · 第 2 节双周 */
 function patternDetail(e: PoolEntry): string {
   const NAME: Record<WeekPattern, string> = { all: '每周', odd: '单周', even: '双周' };
   const arr = autoPatterns[e.key] ?? [];
   return arr.map((v, i) => `第 ${i + 1} 节 ${NAME[v]}`).join(' · ');
 }
 
-/** 行内文案：不勾 = 「每周 2 节」；勾了 = 「单 1 · 双 2」——空间有限，只给结论，明细在展开面板里 */
+/** 行内只读摘要：「每周 2 节」/「单 1 · 双 2」。改节奏请去「课程配置」 */
 function patternText(e: PoolEntry) {
   const n = slotsOf(e);
-  if (!autoParityOn[e.key]) return `每周 ${n} 节`;
-  const o = autoOddCount[e.key] ?? n;
-  const ev = autoEvenCount[e.key] ?? n;
-  return `单 ${o} · 双 ${ev}`;
+  const p = patternsToParity(autoPatterns[e.key] ?? []);
+  if (p.odd === n && p.even === n) return `每周 ${n} 节`;
+  return `单 ${p.odd} · 双 ${p.even}`;
 }
 
 function pickAllEntries(v: boolean) {
@@ -5173,7 +5160,9 @@ function openAuto() {
     if (poolFilterExcluded.value > 0) {
       ElMessage.warning(`当前筛选下没有可排的课（有 ${poolFilterExcluded.value} 条被页面筛选排除），先清掉筛选再试`);
     } else {
-      ElMessage.info('待排课程为空，没有可自动排课的课程');
+      // 2026-11-30：排满后待排池是空的，这时最常见的诉求其实是「某周补一节」，
+      // 直接给出可操作路径，别只报一句「没有可排的课」。
+      ElMessage.info('待排课程为空（各课都已按配置排满）。要给某门课在某周单独补一节：点课表里的空格 → 选课程 → 重复方式选「仅本周一次」→ 保存');
     }
     return;
   }
@@ -5392,13 +5381,8 @@ async function runAuto() {
     ElMessage.warning(autoEntries.value.length ? '一门课都没勾选，先在「参与排课」里勾上要排的课' : '没有可排的课');
     return;
   }
-  // 单双周先体检（2026-11-30）：两边都没排满每周节次的话，落库方案会被后端补齐成 all，
-  // 排出来的节数和用户填的不一样——宁可现在拦下，也不要把错的方案写进课表
-  const badParity = autoSelected.value.find((e) => parityInvalid(e));
-  if (badParity) {
-    ElMessage.warning(`「${badParity.courseName}」的单双周没配好：${parityInvalid(badParity)}`);
-    return;
-  }
+  // 单双周不再在本弹窗设置（2026-11-30 二次修订）：节奏以课程配置里存的 week_patterns 为准，
+  // 请求体不带 weekPatterns ⇒ 后端读库里现值，不会因为弹窗里残留的方案把课程配置改掉。
   autoRunning.value = true;
   autoReport.value = null;
   const ok: string[] = [];
@@ -5422,9 +5406,8 @@ async function runAuto() {
           // 两个老师会被排进同一个班。要改班级请到课程详情「编辑教学班」。
           targetClass: multiOffering(e) ? undefined : entryClass(e).trim() || undefined,
           preferredClassroomId: autoLockRoomId.value || undefined,
-          // 逐节单双周（2026-11-19）：按「参与排课」里逐课设置传；全每周也要传，
-          // 这样把某门课从「隔周」改回「每周」后重排，后端才会覆盖掉上次存的方案。
-          weekPatterns: autoPatterns[e.key]?.length ? autoPatterns[e.key] : undefined,
+          // 单双周（2026-11-30 二次修订）：不传 ⇒ 后端用课程配置里存的 week_patterns。
+          // 本弹窗只读展示节奏，改配置请到「课程配置」，避免两处入口互相覆盖。
           // 只排当前学期（2026-11-13）：不传时后端也会排除已结束学期，但显式传更准
           termId: filters.termId || currentTermId.value || undefined
         });
@@ -7130,26 +7113,39 @@ watch(
           {{ createCfgWeekLessons }}（第 2 节起需指定星期），或分多次拖到别的格子。
         </div>
       </el-form-item>
-      <!-- 逐节单双周（2026-11-27 业主：要排「单周 1 节、双周 2 节」的课）：
-           口径与课程总览「编辑教学班」完全一致——每周第 i 节单独定 每周/单周/双周。
-           单周 = 学期第 1、3、5… 周，双周 = 第 2、4、6… 周；结束周与容量按逐周累加算，
-           不再用「每周节数 × 周数」（那会把 24 节次算成 16 节次、报「还差 8 节次」）。 -->
-      <el-form-item v-if="!createPresetCell && cfgPerWeek > 1" label="单双周">
+      <!-- 单双周（2026-11-30 业主口径终版）：这里是**唯一**设置入口。
+           一个勾选 + 两列（单周节数 / 双周节数），勾上默认「单周比双周少一节」。
+           落库仍写 course_offering.week_patterns：min(单,双) 记 all、多出来的记 odd/even。
+           单周 = 学期第 1、3、5… 周，双周 = 第 2、4、6… 周；结束周与容量按逐周累加算。 -->
+      <el-form-item v-if="!createPresetCell" label="单双周">
         <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-          <div v-for="i in cfgPerWeek" :key="'cfg-pat-' + i" style="display: flex; align-items: center; gap: 4px">
-            <span class="small muted">第{{ i }}节</span>
+          <el-checkbox
+            :model-value="cfgParityOn"
+            @change="(v: boolean) => setCfgParityOn(!!v)"
+          >单双周</el-checkbox>
+          <template v-if="cfgParityOn">
+            <span class="small muted">单周</span>
             <el-select
-              :model-value="cfgPatterns[i - 1] || 'all'"
-              style="width: 92px"
-              @update:model-value="(v: string) => setCfgPattern(i - 1, v)"
+              :model-value="cfgOddSlots"
+              style="width: 84px"
+              @update:model-value="(v: number) => setCfgParitySlot('odd', Number(v))"
             >
-              <el-option label="每周" value="all" />
-              <el-option label="单周" value="odd" />
-              <el-option label="双周" value="even" />
+              <el-option v-for="n in cfgPerWeek + 1" :key="'cfg-odd-' + n" :label="`${n - 1} 节`" :value="n - 1" />
             </el-select>
-          </div>
-          <span class="small muted">单周 1 节 / 双周 2 节 = 第 1 节「每周」+ 第 2 节「双周」</span>
+            <span class="small muted">双周</span>
+            <el-select
+              :model-value="cfgEvenSlots"
+              style="width: 84px"
+              @update:model-value="(v: number) => setCfgParitySlot('even', Number(v))"
+            >
+              <el-option v-for="n in cfgPerWeek + 1" :key="'cfg-even-' + n" :label="`${n - 1} 节`" :value="n - 1" />
+            </el-select>
+          </template>
         </div>
+        <div
+          class="small"
+          :style="{ marginTop: '4px', color: cfgParityError ? 'var(--danger-600, #dc2626)' : '' }"
+        >{{ cfgParityError || cfgParityHint }}</div>
       </el-form-item>
       <el-form-item
         v-for="(s, i) in extraSlotList"
@@ -7420,62 +7416,26 @@ watch(
                   }"
                 >{{ e.courseName }}</span>
                 <span v-if="e.inSchedule" class="badge badge-warning" style="flex: none">已在课表</span>
-                <!-- 单双周（2026-11-30 业主口径）：勾上才展开下面两列，不勾就是每周 N 节，与原来一致 -->
-                <el-checkbox
-                  :model-value="!!autoParityOn[e.key]"
-                  size="small"
-                  class="parity-switch"
-                  :disabled="poolPick[e.key] === false"
-                  style="flex: none"
-                  @change="toggleParity(e, !!$event)"
-                >
-                  单双周
-                </el-checkbox>
-                <span class="small muted" style="flex: none; min-width: 64px; text-align: right">{{ patternText(e) }}</span>
-              </div>
-              <!-- 两列：单周节数 / 双周节数。取值 0..每周节次，至少一边要排满（见 parityInvalid） -->
-              <div v-if="autoParityOn[e.key]" class="parity-panel">
-                <div class="parity-col">
-                  <span class="small muted">单周</span>
-                  <el-select
-                    :model-value="autoOddCount[e.key]"
-                    size="small"
-                    style="width: 78px"
-                    @update:model-value="syncParity(e, 'odd', Number($event))"
-                  >
-                    <el-option
-                      v-for="n in slotsOf(e) + 1"
-                      :key="`odd-${e.key}-${n}`"
-                      :label="`${n - 1} 节`"
-                      :value="n - 1"
-                    />
-                  </el-select>
-                </div>
-                <div class="parity-col">
-                  <span class="small muted">双周</span>
-                  <el-select
-                    :model-value="autoEvenCount[e.key]"
-                    size="small"
-                    style="width: 78px"
-                    @update:model-value="syncParity(e, 'even', Number($event))"
-                  >
-                    <el-option
-                      v-for="n in slotsOf(e) + 1"
-                      :key="`even-${e.key}-${n}`"
-                      :label="`${n - 1} 节`"
-                      :value="n - 1"
-                    />
-                  </el-select>
-                </div>
-                <div class="parity-note">
-                  <span v-if="parityInvalid(e)" class="parity-warn">{{ parityInvalid(e) }}</span>
-                  <span v-else class="muted">{{ patternDetail(e) }}（单周 = 第 1/3/5… 周，双周 = 第 2/4/6… 周）</span>
-                </div>
+                <!-- 单双周（2026-11-30 业主口径修订）：改成只读展示。
+                     设置入口只留「课程配置」一处——这里能改会让人以为改了配置，
+                     实际只影响本轮排课，和课程里的节奏对不上。 -->
+                <span
+                  class="small muted"
+                  style="flex: none; min-width: 64px; text-align: right"
+                  :title="patternDetail(e) ? `落库节奏：${patternDetail(e)}（在「课程配置」里改）` : ''"
+                >{{ patternText(e) }}</span>
               </div>
             </div>
           </div>
         </div>
       </div>
+      <!-- 2026-11-30 业主问：「课已排满，想在某周单独补一节怎么办」——
+           自动排课按配置铺满就结束了，补单节走手动入口（点课表空格 + 仅本周一次），
+           这里直接把路径写出来，省得用户以为是功能缺失。 -->
+      <p v-if="autoEntries.length" class="small muted" style="margin: 8px 0 0; line-height: 1.7">
+        <b>已排满的课想单独补一节？</b>关掉本弹窗，直接<b>点课表里的空格</b>，
+        选那门课 + 重复方式「仅本周一次」保存即可：只插这一条课次，不改课程配置，也不受「已按配置排满」限制。
+      </p>
       <p v-if="autoProgress" class="small" style="margin: 12px 0 0">
         <ZkIcon name="refresh-cw" :size="13" style="margin-right: 4px" />{{ autoProgress }}
       </p>
