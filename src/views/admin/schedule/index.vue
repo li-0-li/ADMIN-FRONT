@@ -1000,6 +1000,31 @@ function mergeOfferingTeachers() {
 }
 
 /**
+ * 失效并重拉指定课程的**课时进度**（`scheduleCount` / `totalLessons`）。
+ *
+ * ★ 成因（2026-11-30 业主报「批量放回后待排池不自动刷新，要手动刷新才出现」）：
+ *   `offeringByCourse` 是全页唯一缓存课时进度的地方，而 `isCourseDone()`（整学期已排满）
+ *   直接读它的 `scheduleCount`。写操作（放回/排课）只 `load(true)` 重读课次、**没失效这份缓存**，
+ *   于是刚放回的课仍按旧计数（16/16）判「整学期已排完」，被 `isWeekFilled` 挡在待排栏外；
+ *   直到重进待排面板（openPoolPanel 清缓存重拉）才出现 —— 表现就是「要手动刷新」。
+ *
+ * 只清传入的课程：全清会让所有卡片的进度短暂归零、整池闪一下。
+ */
+async function refreshOfferingProgress(courseIds: Iterable<string | number | undefined>) {
+  const keys = Array.from(new Set(Array.from(courseIds, v => String(v ?? '')).filter(Boolean)));
+  if (!keys.length) return;
+  const next = { ...offeringByCourse.value };
+  keys.forEach(k => delete next[k]);
+  offeringByCourse.value = next;
+  const rows = poolCourses.value.filter(
+    c => keys.includes(String(c.courseId)) && Number(c.offeringCount ?? 0) > 0
+  );
+  if (!rows.length) return;
+  await loadOfferingTeachers(rows);
+  mergeOfferingTeachers();
+}
+
+/**
  * 把开课记录里出现、但不在教师下拉里的教师补进去。
  *
  * ★ 为什么必须补：`el-select` 的值匹配不到选项时，Element Plus 会把**原始值**直接显示出来——
@@ -3126,7 +3151,8 @@ async function returnToPool(cell: ScheduleCell) {
     });
     ElMessage.success(`「${name}」已回到待排课程池，可拖到新时间重新排课`);
     detailVisible.value = false;
-    await load(true);
+    // 课时进度同步失效：放回最后一节后这门课不再「整学期已排满」，要能立刻回到待排栏
+    await Promise.all([load(true), refreshOfferingProgress([cell.courseId])]);
   } catch {
     /* 请求层已提示 */
   } finally {
@@ -5347,7 +5373,8 @@ async function runAuto() {
     autoRunning.value = false;
     autoProgress.value = '';
   }
-  await load(true);
+  // 课时进度同步失效（2026-11-30）：排满的课要立刻「整学期已排完」移出待排栏，而不是等下次手动重拉
+  await Promise.all([load(true), refreshOfferingProgress(entries.map(e => e.courseId))]);
 }
 
 /**
@@ -5661,9 +5688,12 @@ async function runReturn() {
   }
   if (failed) ElMessage.warning(`已放回 ${done - failed} 条，${failed} 条失败（可重试）`);
   else ElMessage.success(`已放回 ${done} 条课次`);
+  const touched = [...returnPicked.value];
   returnVisible.value = false;
   returnProgress.value = '';
-  await load(true);
+  // 两件事一起刷（2026-11-30）：① 本周课次（软删行 = 放回签，进待排池）；
+  // ② 课时进度（scheduleCount 减掉，否则整学期排满的课仍被判「已排完」而不出签）
+  await Promise.all([load(true), refreshOfferingProgress(touched)]);
 }
 
 /* ---------- 发布课表（C-24）：draft→published，整学期口径 ----------
