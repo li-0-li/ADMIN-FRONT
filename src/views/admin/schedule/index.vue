@@ -1225,6 +1225,14 @@ interface PoolEntry extends CourseBrief {
   /** 放回签的原教学周次（2026-11-17 起后端下发 weekNo；差集/展示都要带周维度） */
   fromWeekNo?: number;
   /**
+   * 该教学班**还没兑现**的放回签数（2026-11-30）。
+   *
+   * 整学期批量放回后，一门课会留下「每周一节」的十几张软删行。池子口径是
+   * 「一个教学班一张卡」，只取最新一条当拖拽入口（key/原时间），但角标必须如实写共几节
+   * —— 否则 728 节全放回，池子只显示 32 节，看起来像「放回把课弄丢了」。
+   */
+  signCount?: number;
+  /**
    * 该课程在本学期已有活跃课次 ⇒ 这张签是**重复排课入口**（2026-10-30 P0-A）。
    * 成因：放回=软删课次行，而软删行会一直留在池里成签（后端列表仍返回 deleted 行）；
    * 这门课其余节次还好端端在课表上，于是每点一次自动排课就把它重排一遍
@@ -1431,18 +1439,22 @@ function buildPoolEntries(): PoolEntry[] {
           missingRhythm: v.missingRhythm
         };
         // 这个教学班自己的放回签：未兑现、且槽位没被别的教学班占
-        const own = rows
+        // ★ 2026-11-30：先收全部未兑现签（`ownAll`）再取最新一条当入口——角标要写「×N 节」，
+        //   否则整学期放回后每个教学班只显示 1 节。
+        const ownAll = rows
           .filter(r => cellBelongsToOffering(r, o))
           .sort((a, b) => Number(b.scheduleId) - Number(a.scheduleId))
-          .find(r => {
+          .filter(r => {
             const k = `${r.weekNo ?? ''}-${r.weekday}-${r.periodNo}`;
             return !liveSlots.has(k) && !usedSignSlots.has(k);
           });
+        const own = ownAll[0];
         if (own) {
           usedSignSlots.add(`${own.weekNo ?? ''}-${own.weekday}-${own.periodNo}`);
           out.push({
             ...base,
             key: `lesson-${own.scheduleId}`,
+            signCount: Math.min(ownAll.length, Math.max(1, base.weekTarget ?? ownAll.length)),
             fromWeekday: own.weekday,
             fromPeriodNo: own.periodNo,
             fromWeekNo: own.weekNo
@@ -1465,11 +1477,10 @@ function buildPoolEntries(): PoolEntry[] {
           .filter(x => String(x.courseId) === String(c.courseId))
           .map(x => `${x.weekNo ?? ''}-${x.weekday}-${x.periodNo}`)
       );
-      // ② 同一「周+星期+节次」只出一张签，且每门课**至多 1 张签**（2026-11-17 业主终口径：
-      //    「已配置栏一门课出现 ×2 节」——业主把 ×N 角标读成「两门重复的课」）。
-      //    库里查实无重复开课记录，×N 全部来自多轮「建了又删」的软删残影（990106 一门课 49 条
-      //    软删课次）。一张卡 = 一门课 = 1 张签（N=1 角标不再显示）：拖一次排一节，
-      //    批量重排走「排到本周 / 自动排课」（幂等补差额）。按 scheduleId 新→旧留最新一条。
+      // ② 同一「周+星期+节次」只出一张签（去重软删残影）；但**不再截断成一条**
+      //    （2026-11-30 修：整学期批量放回后一门课留十几张签，原来只留最新一条 ⇒
+      //     728 节全放回，池子只显示 32 节，业主以为放回把课弄丢了）。
+      //    卡片仍是一个教学班一张（groupChips 聚合），角标按 `signCount` 写「×N 节」。
       const kept: ScheduleCell[] = [];
       const seenSlots = new Set<string>();
       for (const r of [...rows].sort((a, b) => Number(b.scheduleId) - Number(a.scheduleId))) {
@@ -1478,9 +1489,9 @@ function buildPoolEntries(): PoolEntry[] {
         if (seenSlots.has(k)) continue;
         seenSlots.add(k);
         kept.push(r);
-        break; // 一门课只出 1 张签
       }
-      for (const r of kept) {
+      // 拖拽/点击入口取最新一条（key 与「原 周X 第N节」都按它显示），其余节数只做角标
+      for (const r of kept.slice(0, 1)) {
         // 单教学班的课：放回签只代表「这一节要重排」，没有班可归属，按课程级判定即可
         //（多教学班的放回签在上面的 multiOffs 分支里已经各自归位）
         const v = verdict(c);
@@ -1488,6 +1499,10 @@ function buildPoolEntries(): PoolEntry[] {
           ...c,
           key: `lesson-${r.scheduleId}`,
           inSchedule: used.has(String(r.courseId)),
+          signCount: Math.min(
+            kept.length,
+            Math.max(1, weekSlotsOf(offs?.[0], browsedWeekNo.value) ?? kept.length)
+          ),
           // 整学期进度（2026-11-27 修）：放回签原来不带这两个字段，`isCourseDone` 永远判 false，
           // 于是一旦某门课留过一条软删残影签、而它整学期课时又已经排完，这张签就会**永久挂在待排栏**
           // （实测 3 门选修：16/16 已排，却仍显示「本周还没排满」，点排到本周后端幂等跳过、纹丝不动）。
@@ -1692,7 +1707,11 @@ function groupChips(list: PoolEntry[]): PoolChip[] {
     // ★ key 保留第一张签的原 key（`lesson-*` / `course-*`）：sourceClazzOf / poolSubLabel /
     //   poolChipTitle 都靠前缀判「是不是放回签」，改成 `grp-*` 会把原节次与原班级一起丢掉。
     //   每门课至少一张签 ⇒ 原 key 天然唯一，可直接当 v-for 的 key。
-    out.push({ ...arr[0], count: arr.length, sigKeys: arr.map(a => a.key) });
+    // ★ 2026-11-30：`count` 不再是「条目数」而是「待排节数」——`signCount` 是该教学班
+    //   在池里的未兑现签数（整学期放回 = 十几节）。buildPoolEntries 已按教学班收敛成 1 条，
+    //   所以这里是 1×N，不会重复计数。
+    const signTotal = arr.reduce((n, a) => n + Math.max(1, Number(a.signCount ?? 1)), 0);
+    out.push({ ...arr[0], count: signTotal, sigKeys: arr.map(a => a.key) });
   }
   return out;
 }
@@ -1826,8 +1845,9 @@ async function placeInCurrentWeek(c: PoolChip) {
     } else {
       ElMessage.warning(`${name}第 ${w} 周未排入：${skipped[0]?.reason ?? '偏好网格内教师与教室均无空闲'}`);
     }
-    // 只刷课表与池子（课次变了、开课配置没变，不必清 offerings 缓存）
-    await load(true);
+    // 课次变了 ⇒ 池子里的课时进度（scheduleCount）也变了（2026-11-30）：
+    // 只刷课表的话，这一排满的教学班仍会按旧计数挂在待排栏里
+    await Promise.all([load(true), refreshOfferingProgress([c.courseId])]);
   } catch {
     /* request.ts 已弹后端原话 */
   } finally {
@@ -1876,8 +1896,11 @@ const poolCfgCounts = computed(() => ({
 }));
 
 /** head 上的「N 节待排」：扣掉本周已排满的那些签（它们已经不在待排栏里了） */
+/** 待排栏里的**节数**（2026-11-30 改口径）：按卡片角标累加 `signCount`。
+ *  原来是「条目数 − 已排满数」，一个教学班一次带回十几节放回签时只会算成 1 节，
+ *  头部就写「32 节」，而卡片上明明写着 ×6 节。 */
 const poolPendingSlots = computed(() =>
-  Math.max(0, poolEntries.value.length - poolWeekDoneStats.value.slots)
+  (poolColumns.value[0]?.entries ?? []).reduce((n, c) => n + c.count, 0)
 );
 
 /** 两栏里被栏内搜索/筛选挡掉的条数（head 上如实报，避免"课怎么少了"） */
