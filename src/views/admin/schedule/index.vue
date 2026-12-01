@@ -349,7 +349,7 @@ const courseOptions = computed(() => {
   };
   for (const o of courseList.value) put(o.value, o.label);
   const rows = filters.major
-    ? allCells.value.filter(r => majorOf(r.clazzName) === filters.major)
+    ? allCells.value.filter(r => majorsOf(r).includes(filters.major))
     : allCells.value;
   for (const r of rows) put(r.courseId, r.courseName);
   return Array.from(m, ([value, label]) => ({ value, label }));
@@ -471,7 +471,8 @@ const clazzOptions = computed(() => {
     m.set(n, n);
   };
   for (const n of clazzNameList.value) put(n);
-  for (const r of allCells.value) put(r.clazzName);
+  // 合班课要把覆盖到的每个班都放进下拉，否则那些班在筛选里根本选不到
+  for (const r of allCells.value) for (const n of classNamesOf(r)) put(n);
   return Array.from(m, ([value, label]) => ({ value, label }));
 });
 /** 切换专业时，已选的班级/课程若不在新专业范围内则自动清空，避免筛出空集 */
@@ -513,6 +514,44 @@ function majorOf(clazzName?: string): string | undefined {
   if (!prefix) return undefined;
   return MAJOR_ABBR[prefix] || majorNames.value.find(n => n.startsWith(prefix)) || prefix;
 }
+/**
+ * 课次涉及的班级（2026-12-01 合班支持）。
+ *
+ * 后端 `schedule.target_class` 只有一列，合班选修落库只记首个班；现在响应里额外下发
+ * `clazzNames`（开课登记的班级全集）。老包没有该字段时回退 `clazzName` 单值，
+ * 行为与改动前完全一致，不会因为后端没升级就把课表筛空。
+ */
+function classNamesOf(c: { clazzName?: string | null; clazzNames?: string[] | null }): string[] {
+  const arr = (c.clazzNames ?? []).map(n => (n ?? '').trim()).filter(Boolean);
+  if (arr.length) return arr;
+  const one = (c.clazzName ?? '').trim();
+  return one ? [one] : [];
+}
+/** 课次涉及的专业（合班跨专业时两边都能筛到） */
+function majorsOf(c: { clazzName?: string | null; clazzNames?: string[] | null }): string[] {
+  const out: string[] = [];
+  for (const n of classNamesOf(c)) {
+    const m = majorOf(n);
+    if (m && !out.includes(m)) out.push(m);
+  }
+  return out;
+}
+/**
+ * 卡片上的班级文案（2026-12-01）：合班课别只写首个班，否则「5 个班一起上」的选修
+ * 在课表上看起来像只给计算机2301 上课。单班原样返回，多班写「首个班 等 N 班」，
+ * 完整名单放 title（悬停可见）——卡片宽度有限，全列会换行把教师/教室挤没。
+ */
+function clazzLine(c: { clazzName?: string | null; clazzNames?: string[] | null }): string {
+  const names = classNamesOf(c);
+  if (!names.length) return '未填班级';
+  if (names.length === 1) return names[0]!;
+  return `${names[0]} 等 ${names.length} 班`;
+}
+/** 合班完整名单（卡片 title 用） */
+function clazzTip(c: { clazzName?: string | null; clazzNames?: string[] | null }): string {
+  const names = classNamesOf(c);
+  return names.length > 1 ? `合班上课：${names.join('、')}` : names[0] ?? '';
+}
 /** 专业选项 = **专业主表全量**（listMajors）∪ 本周课次班级推导出的专业 ∪ **课程池里出现的专业**。
  *  ⛔ 只从课次推导的旧口径有致命缺陷：本周课次没登记班级（target_class 空）时下拉直接空——
  *  「全部专业」本就该列出所有可选专业，与本周有没有对应课无关。
@@ -526,8 +565,9 @@ const majorOptions = computed(() => {
     if (n) m.set(n, n);
   }
   for (const r of allCells.value) {
-    const major = majorOf(r.clazzName);
-    if (major && !m.has(major)) m.set(major, major);
+    for (const major of majorsOf(r)) {
+      if (!m.has(major)) m.set(major, major);
+    }
   }
   for (const c of poolCourses.value) {
     const major = (c.major ?? '').trim();
@@ -555,8 +595,8 @@ const filtered = computed(() =>
     c =>
       (!filters.courseId || String(c.courseId) === filters.courseId) &&
       (!filters.teacherId || String(c.teacherId) === filters.teacherId) &&
-      (!filters.clazzName || (c.clazzName ?? '') === filters.clazzName) &&
-      (!filters.major || majorOf(c.clazzName) === filters.major) &&
+      (!filters.clazzName || classNamesOf(c).includes(filters.clazzName)) &&
+      (!filters.major || majorsOf(c).includes(filters.major)) &&
       (!filters.classroomId || String(c.classroomId) === filters.classroomId) &&
       (!filters.courseNature || natureOfCourse(c.courseId) === filters.courseNature)
   )
@@ -575,16 +615,25 @@ const conflictInfo = computed(() => {
       if (!list.includes(why)) list.push(why);
     } else reasons.set(id, [why]);
   };
-  const scan = (keyOfCell: (c: ScheduleCell) => string | null, whyOf: (first: ScheduleCell) => string) => {
+  // keyOfCell 允许返回数组：合班课一节同时属于多个班，要分别并入每个班的分组
+  const scan = (
+    keyOfCell: (c: ScheduleCell) => string | string[] | null,
+    whyOf: (first: ScheduleCell) => string
+  ) => {
     const groups = new Map<string, ScheduleCell[]>();
     for (const c of filtered.value) {
       if (!c.weekday || !c.periodNo) continue;
-      const k = keyOfCell(c);
-      if (!k) continue;
-      const gk = `${c.weekday}-${c.periodNo}-${k}`;
-      const list = groups.get(gk);
-      if (list) list.push(c);
-      else groups.set(gk, [c]);
+      const raw = keyOfCell(c);
+      const keys = raw == null ? [] : Array.isArray(raw) ? raw : [raw];
+      for (const k of keys) {
+        if (!k) continue;
+        const gk = `${c.weekday}-${c.periodNo}-${k}`;
+        const list = groups.get(gk);
+        // 同一行在同一分组只记一次（合班课的同名班不会重复，但脏数据里可能）
+        if (list) {
+          if (!list.includes(c)) list.push(c);
+        } else groups.set(gk, [c]);
+      }
     }
     for (const list of groups.values()) {
       if (list.length < 2) continue;
@@ -604,11 +653,9 @@ const conflictInfo = computed(() => {
     c => (c.classroomId !== undefined && c.classroomId !== null ? `r${c.classroomId}` : null),
     first => `与「${first.courseName ?? '另一节课'}」同教室`
   );
+  // 合班课要对它覆盖的每个班各扫一次：只扫首班的话，其余班的课表上看不出撞课
   scan(
-    c => {
-      const own = (c.clazzName ?? '').trim();
-      return own ? `c${own}` : null;
-    },
+    c => classNamesOf(c),
     first => `与「${first.courseName ?? '另一节课'}」同班级`
   );
   return reasons;
@@ -640,7 +687,10 @@ function focusMatch(c: ScheduleCell) {
     return head === 't' ? String(c.teacherId ?? '') === name : ((c.teacherName ?? '').trim() || '未指定教师') === name;
   if (viewMode.value === 'room')
     return head === 'r' ? String(c.classroomId ?? '') === name : ((c.roomName ?? '').trim() || '未指定教室') === name;
-  if (viewMode.value === 'class') return ((c.clazzName ?? '').trim() || '未填班级') === name;
+  if (viewMode.value === 'class') {
+    const names = classNamesOf(c);
+    return names.length ? names.includes(name) : name === '未填班级';
+  }
   return true;
 }
 const shownCells = computed(() =>
@@ -700,21 +750,28 @@ const roster = computed(() => {
   if (!viewMode.value) return [];
   const rows = new Map<string, { key: string; label: string; lessons: number; conflicts: number }>();
   for (const c of filtered.value) {
-    let label: string;
-    if (viewMode.value === 'teacher') label = (c.teacherName ?? '').trim() || '未指定教师';
-    else if (viewMode.value === 'room') label = (c.roomName ?? '').trim() || '未指定教室';
-    else label = (c.clazzName ?? '').trim() || '未填班级';
     /* key 前缀必须区分"按 ID 聚合"与"按名字聚合"：focusMatch 靠首字符决定比 ID 还是比名字，
        两类共用前缀会让名字行（如 t未指定教师）去和 teacherId 比 ⇒ 点它反而变空表（首版踩过） */
     const id = viewMode.value === 'teacher' ? c.teacherId : viewMode.value === 'room' ? c.classroomId : undefined;
-    const groupKey =
-      id !== undefined && id !== null
-        ? (viewMode.value === 'teacher' ? 't' : 'r') + String(id)
-        : (viewMode.value === 'teacher' ? 'n' : viewMode.value === 'room' ? 'x' : 'c') + label;
-    const r = rows.get(groupKey) ?? { key: groupKey, label, lessons: 0, conflicts: 0 };
-    r.lessons += 1;
-    if (conflictInfo.value.has(String(c.scheduleId))) r.conflicts += 1;
-    rows.set(groupKey, r);
+    const targets: { key: string; label: string }[] = [];
+    if (viewMode.value === 'teacher') {
+      const label = (c.teacherName ?? '').trim() || '未指定教师';
+      targets.push({ key: id !== undefined && id !== null ? 't' + String(id) : 'n' + label, label });
+    } else if (viewMode.value === 'room') {
+      const label = (c.roomName ?? '').trim() || '未指定教室';
+      targets.push({ key: id !== undefined && id !== null ? 'r' + String(id) : 'x' + label, label });
+    } else {
+      // 班级视角：合班课要计入它覆盖的**每一个**班，否则其余班的「本周节数」会少算
+      const names = classNamesOf(c);
+      if (!names.length) targets.push({ key: 'c未填班级', label: '未填班级' });
+      else for (const n of names) targets.push({ key: 'c' + n, label: n });
+    }
+    for (const t of targets) {
+      const r = rows.get(t.key) ?? { key: t.key, label: t.label, lessons: 0, conflicts: 0 };
+      r.lessons += 1;
+      if (conflictInfo.value.has(String(c.scheduleId))) r.conflicts += 1;
+      rows.set(t.key, r);
+    }
   }
   return [...rows.values()]
     .map(r => ({ key: r.key, label: r.label, lessons: r.lessons, conflicts: r.conflicts }))
@@ -1245,7 +1302,8 @@ function cellBelongsToOffering(cell: ScheduleCell, off: OfferingBrief): boolean 
     .map(x => String(x ?? '').trim())
     .filter(x => !isNoClazzName(x));
   if (!clazzes.length) return true;
-  return clazzes.includes(String(cell.clazzName ?? '').trim());
+  // 合班：课次可能只记了首个班，但覆盖班级是全集 ⇒ 求交，别要求「首班相等」
+  return classNamesOf(cell).some(n => clazzes.includes(n));
 }
 
 /** 本周被「放回待排」的课次（软删行全集）：每条 = 待排池里的一张签 */
@@ -2539,14 +2597,15 @@ function isSameTeacher(a: ScheduleCell, b: ScheduleCell) {
  * 后端编号 60 起把「同班级同节次」也判为冲突 ⇒ 前端提前拦下，省一次注定失败的写请求。
  */
 function classBusyAt(cell: ScheduleCell, weekday: number, periodNo: number) {
-  const own = (cell.clazzName ?? '').trim();
-  if (!own) return false;
+  // 合班：这条课覆盖多个班，其中**任意一个**班在该格另有课就是冲突（与后端同口径）
+  const own = classNamesOf(cell);
+  if (!own.length) return false;
   return filtered.value.some(
     c =>
       c.scheduleId !== cell.scheduleId &&
       c.weekday === weekday &&
       c.periodNo === periodNo &&
-      (c.clazzName ?? '').trim() === own
+      classNamesOf(c).some(n => own.includes(n))
   );
 }
 
@@ -5454,6 +5513,21 @@ const autoTermRangeLabel = computed(() => {
  * ★ 班级（2026-11-26 起弹窗不再提供选择）：只取卡片所属教学班的班级（放回签优先沿用原课次班级）；
  *   教室锁定沿用外层「教室」筛选（后端 preferredClassroomId）。口径固定每周（不传 weekParity，接口层默认 'all'）。
  */
+/**
+ * 规则强度（2026-12-01 ⑦ 权重化）：后端把「没有硬边界」的偏好折成权重——
+ * 教室稳定、时间稳定、单节课日、班级日负载、同课隔天、教师一天一节。
+ * 档位只改权重（以及局部搜索的取舍），**不改变硬约束**：教师/班级/教室冲突永远全拦。
+ *   · 宽松：优先把课表塞满，偏好只做同分时的次序；
+ *   · 标准：默认，规整与排满兼顾；
+ *   · 严格：更看重同一门课固定时段/固定教室、两节课隔开，宁可少排一两节。
+ */
+const autoRuleProfile = ref<'relaxed' | 'standard' | 'strict'>('standard');
+const RULE_PROFILE_HINT: Record<'relaxed' | 'standard' | 'strict', string> = {
+  relaxed: '优先排满，偏好只在同分时起作用',
+  standard: '兼顾排满与课表规整（默认）',
+  strict: '更看重固定时段/固定教室、两节课隔天，可能少排一两节'
+};
+
 async function runAuto() {
   if (autoRunning.value) return;
   if (!autoSelected.value.length) {
@@ -5488,7 +5562,9 @@ async function runAuto() {
           // 单双周（2026-11-30 二次修订）：不传 ⇒ 后端用课程配置里存的 week_patterns。
           // 本弹窗只读展示节奏，改配置请到「课程配置」，避免两处入口互相覆盖。
           // 只排当前学期（2026-11-13）：不传时后端也会排除已结束学期，但显式传更准
-          termId: filters.termId || currentTermId.value || undefined
+          termId: filters.termId || currentTermId.value || undefined,
+          // 规则强度（2026-12-01）：见 autoRuleProfile 注释，只影响偏好权重，不影响硬约束
+          ruleProfile: autoRuleProfile.value
         });
         for (const r of rows ?? []) {
           const name = r.courseName || e.courseName;
@@ -6486,7 +6562,7 @@ watch(
                     <ZkIcon name="arrow-left-right" :size="11" />同一教师 · 只能互换
                   </span>
                   <b><span class="tone-mark" aria-hidden="true">{{ courseMark(s.courseId) }}</span>{{ s.courseName || '（未命名课程）' }}</b>
-                  <span class="who"><ZkIcon name="users" :size="11" />{{ s.clazzName || '未填班级' }}</span>
+                  <span class="who" :title="clazzTip(s)"><ZkIcon name="users" :size="11" />{{ clazzLine(s) }}</span>
                   <span class="who"><ZkIcon name="user" :size="11" />{{ s.teacherName || '—' }}</span>
                   <span class="who"><ZkIcon name="map-pin" :size="11" />{{ s.roomName || '未指定教室' }}</span>
                   <!-- 冲突原因（本地推导）：让红卡"为什么红"一眼可见 -->
@@ -7396,7 +7472,22 @@ watch(
       <div class="detail-row" style="margin-top: 0">
         <span class="detail-k">规则</span>
         <div class="small muted" style="flex: 1; min-width: 0; line-height: 1.7">
-          必修课先排、不排晚课（9-10 节）；选修课白天优先，白天占满才用晚课兜底；同一老师一天优先只排一节，并尽量避开连续两天的早八。
+          必修课先排、不排晚课（9-10 节）；选修课白天优先，白天占满才用晚课兜底；同一老师一天优先只排一节，并尽量避开连续两天的早八；
+          同一门课同周两节尽量隔天，且固定时段、固定教室。
+        </div>
+      </div>
+      <!-- 规则强度（2026-12-01）：只调「没有硬边界」那类偏好的权重，硬冲突永远全拦 -->
+      <div class="detail-row">
+        <span class="detail-k">强度</span>
+        <div style="flex: 1; min-width: 0">
+          <el-radio-group v-model="autoRuleProfile" size="small">
+            <el-radio-button value="relaxed">宽松</el-radio-button>
+            <el-radio-button value="standard">标准</el-radio-button>
+            <el-radio-button value="strict">严格</el-radio-button>
+          </el-radio-group>
+          <div class="small muted" style="margin-top: 4px; line-height: 1.6">
+            {{ RULE_PROFILE_HINT[autoRuleProfile] }}
+          </div>
         </div>
       </div>
       <!-- 外层筛选对候选课的作用（2026-11-03 业主需求：被筛选排除的课不参与自动排课）。
@@ -8430,10 +8521,13 @@ watch(
 /* 未发布（draft）标识：中性灰、左上角 —— 避开右上角的拖拽悬停标签 */
 .draft-tag {
   position: absolute;
-  top: -1px;
-  left: -1px;
+  /* 2026-12-01：原来钉在左上角，正好压住首行课程名（「未发布」把「学术写作…」的
+     「学术」二字盖掉）。卡片只有 4 行、格子又窄，左上角已经没有可让的空间，
+     改钉右下角：课名/班级/教师三行完整可见，代价是可能压住教室名的尾部。 */
+  bottom: -1px;
+  right: -1px;
   padding: 1px 6px;
-  border-radius: 8px 0 8px 0;
+  border-radius: 0 0 8px 0;
   background: var(--ink-500);
   color: #fff;
   font-size: 10px;

@@ -265,8 +265,14 @@ export interface ScheduleCell {
   deleted?: number;
   courseName?: string;
   courseCode?: string;
-  /** 上课班级（后端取 schedule.target_class，是冗余字符串，非 join 班级表） */
+  /** 上课班级（后端取 schedule.target_class，是冗余字符串，非 join 班级表；合班课只有首个班） */
   clazzName?: string;
+  /**
+   * 开课登记的**全部**班级（2026-12-01 合班支持）。
+   * 合班选修一节面向 3~5 个班，`target_class` 只能记首个班，其余班在按班看课表时会「漏课」。
+   * 后端从 `course_offering.target_classes` 解析后下发；老包没有该字段时前端回退 `clazzName`。
+   */
+  clazzNames?: string[];
   teacherId?: string;
   teacherName?: string;
   classroomId?: string;

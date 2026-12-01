@@ -178,6 +178,12 @@ export interface AutoArrangeBody {
    *   目前**不传**这个字段，规则固定全开；保留类型供其它端/后续需要时直传。
    */
   rules?: AutoArrangeRules;
+  /**
+   * 规则强度（2026-12-01 ⑦ 权重化）：relaxed / standard / strict，缺省 standard。
+   * 只调「没有硬边界」的偏好权重（教室稳定、时间稳定、单节课日、班级日负载、同课隔天），
+   * 硬冲突（教师/班级/教室同刻）永远全拦。
+   */
+  ruleProfile?: 'relaxed' | 'standard' | 'strict';
 }
 
 /** 自动排课的软规则开关（后端四轮铺课的放宽策略，可选；前端当前不传 = 全开） */
