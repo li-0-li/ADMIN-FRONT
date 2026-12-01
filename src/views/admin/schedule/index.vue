@@ -7396,7 +7396,7 @@ watch(
       <div class="detail-row" style="margin-top: 0">
         <span class="detail-k">规则</span>
         <div class="small muted" style="flex: 1; min-width: 0; line-height: 1.7">
-          必修课先排、不排晚课（9-10 节）；选修课白天优先，白天占满才用晚课兜底。
+          必修课先排、不排晚课（9-10 节）；选修课白天优先，白天占满才用晚课兜底；同一老师一天优先只排一节，并尽量避开连续两天的早八。
         </div>
       </div>
       <!-- 外层筛选对候选课的作用（2026-11-03 业主需求：被筛选排除的课不参与自动排课）。

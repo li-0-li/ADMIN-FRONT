@@ -192,10 +192,12 @@ export interface AutoArrangeRules {
   avoidCourseAdjacent?: boolean;
   /** 教师不连堂 */
   avoidTeacherAdjacent?: boolean;
-  /** 教师不连续两天早八 */
+  /** 教师/班级尽量不连续两天早八 */
   avoidTeacherConsecFirst?: boolean;
   /** 教师当天课时软上限 */
   avoidTeacherDayCap?: boolean;
+  /** 同一老师一天优先只排一节（2026-12-01） */
+  avoidTeacherOneDay?: boolean;
 }
 export async function autoArrange(body: AutoArrangeBody) {
   return request<
