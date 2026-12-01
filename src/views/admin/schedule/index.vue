@@ -540,15 +540,17 @@ function majorsOf(c: { clazzName?: string | null; clazzNames?: string[] | null }
   return out;
 }
 /**
- * 卡片上的班级文案（2026-12-01）：合班课别只写首个班，否则「5 个班一起上」的选修
- * 在课表上看起来像只给计算机2301 上课。单班原样返回，多班写「首个班 等 N 班」，
- * 完整名单放 title（悬停可见）——卡片宽度有限，全列会换行把教师/教室挤没。
+ * 卡片上的班级文案（2026-12-01 v2）：合班课不写具体班级，直接标「合班」。
+ *   · 单班课照常写班级名；
+ *   · 合班课（选修整建制上课）原来写「计算机2301 等 5 班」，一行挤掉教师/教室的空间，
+ *     而且管理员看选修课时关心的不是「哪几个班」，而是「这是合班上的」——
+ *     完整名单仍放 title，悬停可查。
  */
 function clazzLine(c: { clazzName?: string | null; clazzNames?: string[] | null }): string {
   const names = classNamesOf(c);
   if (!names.length) return '未填班级';
   if (names.length === 1) return names[0]!;
-  return `${names[0]} 等 ${names.length} 班`;
+  return '合班';
 }
 /** 合班完整名单（卡片 title 用） */
 function clazzTip(c: { clazzName?: string | null; clazzNames?: string[] | null }): string {
