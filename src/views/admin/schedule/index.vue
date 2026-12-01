@@ -1467,6 +1467,18 @@ function weekSlotsOf(o: OfferingBrief | undefined, weekNo: number): number | und
 }
 
 /**
+ * 一个教学班面向的班级（开课明细 `targetClasses`，滤掉「无班级」占位值）。
+ * ★ 2026-12-01：课程行级别的 `targetClasses` **后端列表接口并不下发**（实测 20/20 门课都是
+ *   undefined），唯一可靠来源是开课明细。池子卡片、自动排课排序都必须走这里，
+ *   否则合班课会被当成「无班级」课，排序掉到最后（见 arrangePressure）。
+ */
+function offeringClassNames(off?: OfferingBrief | null): string[] {
+  return (off?.targetClasses ?? [])
+    .map(x => String(x ?? '').trim())
+    .filter(x => x && !isNoClazzName(x));
+}
+
+/**
  * 待排池**全集**：不叠外层筛选、也不再按三重认证过滤（2026-11-11 放开，见 buildPoolEntries 末尾）。
  * 抽成独立函数（2026-11-03）是为了能算出「被外层筛选排除了多少条」——
  * 不抽出来的话，弹窗只能显示剩下几条，用户看不出还有多少课被筛选挡住了。
@@ -1531,7 +1543,7 @@ function buildPoolEntries(): PoolEntry[] {
       offList.forEach((o, i) => {
         const v = cfgVerdictOfOne(c, o);
         const seat = cells.filter(x => cellBelongsToOffering(x, o)).length;
-        const clazzes = (o.targetClasses ?? []).map(x => String(x ?? '').trim()).filter(x => !isNoClazzName(x));
+        const clazzes = offeringClassNames(o);
         const base = {
           ...c,
           offeringId: String(o.offeringId),
@@ -1612,9 +1624,15 @@ function buildPoolEntries(): PoolEntry[] {
         // 单教学班的课：放回签只代表「这一节要重排」，没有班可归属，按课程级判定即可
         //（多教学班的放回签在上面的 multiOffs 分支里已经各自归位）
         const v = verdict(c);
+        // 放回签同样要带班级（2026-12-01）：清空/批量放回后池子里全是签，这一支才是自动排课
+        // 的常走路径。原课次只记首个班，完整名单仍取开课明细。
+        const signClasses = offeringClassNames(offs?.[0]);
         out.push({
           ...c,
           key: `lesson-${r.scheduleId}`,
+          targetClasses: signClasses.length
+            ? signClasses
+            : Array.isArray(c.targetClasses) ? c.targetClasses : undefined,
           inSchedule: used.has(String(r.courseId)),
           signCount: Math.min(
             kept.length,
@@ -1644,9 +1662,17 @@ function buildPoolEntries(): PoolEntry[] {
       //   左栏只保留还没排满的，排满的由池子头报数。
       const seat = cells.length;
       const v = verdict(c);
+      // ★ 2026-12-01：单教学班的课必须带上**本教学班**的班级。课程行的 targetClasses 后端
+      //   列表接口不下发（实测全为 undefined），不补这一层的话合班选修在池子里是「无班级」，
+      //   自动排课排序把它当最松的课排到最后 ⇒ 前面 12 周已被必修铺满，五个班再也凑不齐同一格
+      //   （业主 12-01 反馈的「一堆课排不进去」，实测只排进 668/752）。
+      const ownClasses = offeringClassNames(offs?.[0]);
       out.push({
         ...c,
         key: `course-${c.courseId}`,
+        targetClasses: ownClasses.length
+          ? ownClasses
+          : Array.isArray(c.targetClasses) ? c.targetClasses : undefined,
         inSchedule: seat > 0 || used.has(String(c.courseId)),
         weekPlaced: seat,
         // 单教学班的课：节奏取它唯一那条配置（明细没拉到 ⇒ undefined，卡片继续留在待排栏）
@@ -5156,18 +5182,41 @@ const autoIncludeScheduled = ref(false);
  *   而它们排出来必然是 Skip(week=0)，只会把报告刷满「未配置」。
  *   ★ partial（只配了一部分）同样不收：业主口径是「只有全部配置完成才进已配置」，
  *     半配的课放进去排，只会排出一半课次再报一堆「跳过」，不如先补配置。
- * ★ 2026-11-26 业主口径「优先排必修课」：这里按**必修在前、选修在后**排序。
- *   后端是一门一门排的（runAuto 按本数组顺序逐条调 auto-arrange），而时段与教室先到先得
- *   ⇒ 必修先排才拿得到白天好时段；选修后排，晚课只作兜底（必修硬禁晚课，见后端 isEveningPeriod）。
- *   `Array.sort` 稳定，同性质内保持池子原有顺序。
+ * ★ 排序口径（2026-12-01 重新定，替换 11-26 的「必修在前」）：
+ *   后端是一门一门排的（runAuto 按本数组顺序逐条调 auto-arrange），时段与教室先到先得
+ *   ⇒ **顺序决定谁拿得到稀缺格子**。原口径「必修先排、选修后排」实测在本数据集上直接
+ *   丢掉 70+ 节：合班选修一节要 3~5 个班**同时**空着同一格，是全局最稀缺的资源；
+ *   等必修把各班白天铺满，五个班就再也凑不出同一格（业主看到的「一堆课排不进去」）。
+ *   必修只与本班冲突，晚一步排仍有余量。故改为**约束紧度从紧到松**（most-constrained-first）：
+ *     ① 覆盖班级多的先排（多班同堂 > 单班）
+ *     ② 剩余节数多的先排（大课先占位，别留到最后去塞零碎格子）
+ *     ③ 同紧度时必修优先（11-26 口径：好时段先给必修，且必修硬禁晚课，见后端 isEveningPeriod）
+ *   `Array.sort` 稳定，其余保持池子原有顺序。
  */
+/** 一门课/一个教学班的「排课压力」：越紧越先排 */
+function arrangePressure(e: PoolEntry) {
+  const classes = (e.targetClasses ?? [])
+    .map(x => String(x ?? '').trim())
+    .filter(x => x && !isNoClazzName(x)).length;
+  const remain = Math.max(0, Number(e.totalLessons ?? 0) - Number(e.scheduleCount ?? 0));
+  return { classes, remain, required: isElectiveCourse(e.courseType) ? 0 : 1 };
+}
+
+function byArrangePressure(a: PoolEntry, b: PoolEntry) {
+  const pa = arrangePressure(a);
+  const pb = arrangePressure(b);
+  if (pa.classes !== pb.classes) return pb.classes - pa.classes;
+  if (pa.remain !== pb.remain) return pb.remain - pa.remain;
+  return pb.required - pa.required;
+}
+
 const autoEntries = computed(() =>
   poolEntries.value
     // ★ 2026-11-27：整学期课时已排满的教学班不进候选 —— 后端对这种班会直接
     //   「已达总课时 N 节，剩余 X 周不再排」幂等跳过，列在弹窗里只会让人以为
     //   「勾了 35 条却一条没排进去」。业主实测「排了一次还是 35 节」就是这个。
     .filter(e => !isCourseDone(e) && (autoIncludeScheduled.value || !e.inSchedule) && isCfgReady(e.cfg))
-    .sort((a, b) => (isElectiveCourse(a.courseType) ? 1 : 0) - (isElectiveCourse(b.courseType) ? 1 : 0))
+    .sort(byArrangePressure)
 );
 /** 被护栏挡下的签数（设置视图上说明，不静默吞） */
 const autoSkippedInSchedule = computed(() =>
@@ -5513,20 +5562,11 @@ const autoTermRangeLabel = computed(() => {
  * ★ 班级（2026-11-26 起弹窗不再提供选择）：只取卡片所属教学班的班级（放回签优先沿用原课次班级）；
  *   教室锁定沿用外层「教室」筛选（后端 preferredClassroomId）。口径固定每周（不传 weekParity，接口层默认 'all'）。
  */
-/**
- * 规则强度（2026-12-01 ⑦ 权重化）：后端把「没有硬边界」的偏好折成权重——
- * 教室稳定、时间稳定、单节课日、班级日负载、同课隔天、教师一天一节。
- * 档位只改权重（以及局部搜索的取舍），**不改变硬约束**：教师/班级/教室冲突永远全拦。
- *   · 宽松：优先把课表塞满，偏好只做同分时的次序；
- *   · 标准：默认，规整与排满兼顾；
- *   · 严格：更看重同一门课固定时段/固定教室、两节课隔开，宁可少排一两节。
+/*
+ * 规则强度档位已取消（2026-12-01 业主要求）：排课规则对使用者不该有「调松紧」的旋钮——
+ * 调松了课表乱、调紧了课排不满，管理员没有依据去判断该选哪档。后端仍认 ruleProfile 字段
+ * （不传即按 standard），从此固定 standard，前端不再暴露。
  */
-const autoRuleProfile = ref<'relaxed' | 'standard' | 'strict'>('standard');
-const RULE_PROFILE_HINT: Record<'relaxed' | 'standard' | 'strict', string> = {
-  relaxed: '优先排满，偏好只在同分时起作用',
-  standard: '兼顾排满与课表规整（默认）',
-  strict: '更看重固定时段/固定教室、两节课隔天，可能少排一两节'
-};
 
 async function runAuto() {
   if (autoRunning.value) return;
@@ -5562,9 +5602,7 @@ async function runAuto() {
           // 单双周（2026-11-30 二次修订）：不传 ⇒ 后端用课程配置里存的 week_patterns。
           // 本弹窗只读展示节奏，改配置请到「课程配置」，避免两处入口互相覆盖。
           // 只排当前学期（2026-11-13）：不传时后端也会排除已结束学期，但显式传更准
-          termId: filters.termId || currentTermId.value || undefined,
-          // 规则强度（2026-12-01）：见 autoRuleProfile 注释，只影响偏好权重，不影响硬约束
-          ruleProfile: autoRuleProfile.value
+          termId: filters.termId || currentTermId.value || undefined
         });
         for (const r of rows ?? []) {
           const name = r.courseName || e.courseName;
@@ -7472,22 +7510,8 @@ watch(
       <div class="detail-row" style="margin-top: 0">
         <span class="detail-k">规则</span>
         <div class="small muted" style="flex: 1; min-width: 0; line-height: 1.7">
-          必修课先排、不排晚课（9-10 节）；选修课白天优先，白天占满才用晚课兜底；同一老师一天优先只排一节，并尽量避开连续两天的早八；
-          同一门课同周两节尽量隔天，且固定时段、固定教室。
-        </div>
-      </div>
-      <!-- 规则强度（2026-12-01）：只调「没有硬边界」那类偏好的权重，硬冲突永远全拦 -->
-      <div class="detail-row">
-        <span class="detail-k">强度</span>
-        <div style="flex: 1; min-width: 0">
-          <el-radio-group v-model="autoRuleProfile" size="small">
-            <el-radio-button value="relaxed">宽松</el-radio-button>
-            <el-radio-button value="standard">标准</el-radio-button>
-            <el-radio-button value="strict">严格</el-radio-button>
-          </el-radio-group>
-          <div class="small muted" style="margin-top: 4px; line-height: 1.6">
-            {{ RULE_PROFILE_HINT[autoRuleProfile] }}
-          </div>
+          合班课（多班同堂）先排，再排其余课程；必修课不排晚课（9-10 节），选修课白天优先、占满才用晚课兜底；
+          同一老师一天优先只排一节，并尽量避开连续两天的早八；同一门课同周两节尽量隔天，且固定时段、固定教室。
         </div>
       </div>
       <!-- 外层筛选对候选课的作用（2026-11-03 业主需求：被筛选排除的课不参与自动排课）。
