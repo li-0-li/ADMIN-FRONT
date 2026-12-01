@@ -137,6 +137,21 @@ const weekEndStr = computed(() => {
   e.setDate(e.getDate() + 6);
   return fmt(e);
 });
+/**
+ * 当前浏览周 = 学期第 N 周（**数字**版，weekNoLabel 只给展示文案）。
+ * 用途：手动排课弹窗选「仅本周一次」时，要明确告诉用户这一节会落到第几周——
+ * 「仅本周一次」的日期基准是 weekStart.value（当前浏览周），不是弹窗里的起始周，
+ * 界面上又不显示周次，用户没法确认到底补在哪一周（2026-11-30）。
+ */
+const browseWeekNo = computed(() => {
+  const info = termInfoOf(filters.termId || currentTermId.value);
+  const anchor = termAnchorOf(info);
+  if (!anchor) return 0;
+  const w = Math.floor((weekStart.value.getTime() - anchor.getTime()) / (7 * 86400000)) + 1;
+  return w >= 1 && w <= 30 ? w : 0;
+});
+/** 这节用的教室名：教室字段在「高级设置」里、默认收起，补单节时把结果直接写在提示行上 */
+
 
 const allCells = ref<ScheduleCell[]>([]);
 const loading = ref(false);
@@ -788,15 +803,59 @@ function syncQueryState() {
 applyQueryState();
 watch([weekStart, filters, onlyConflicts, viewMode, rosterFocus], syncQueryState, { deep: true });
 
+/* ---------- 补单节课：教室自动匹配（2026-12-01）----------
+ * 「新增课次」里教室是选填项，但空着的结果是这节在课表上没有地点、也不进教室冲突判定。
+ * 业主补「某一周单独加一节」时正好踩到——补完教室是空的。这里按「当格空闲 → 容量够 → 取最小」
+ * 自动配一间，用户仍可在高级设置里改；改过之后再换星期/节次不做二次覆盖。 */
+/** 点空白格时自动挑中的教室（只用来判断「用户是否动过这个字段」） */
+const autoPickedRoom = ref('');
+function autoPickRoom(weekday: number, periodNo: number, need: number): string {
+  if (!classroomsAll.value.length) return '';
+  const busy = new Set<string>();
+  for (const c of allCells.value) {
+    if (c.deleted) continue;
+    if (c.weekday !== weekday || c.periodNo !== periodNo) continue;
+    if (c.classroomId) busy.add(String(c.classroomId));
+  }
+  const fit = classroomsAll.value
+    .filter(r => !busy.has(String(r.classroomId)))
+    .filter(r => Number(r.capacity ?? 0) >= need)
+    .sort(
+      (a, b) =>
+        Number(a.capacity ?? 0) - Number(b.capacity ?? 0) ||
+        String(a.classroomId).localeCompare(String(b.classroomId))
+    );
+  return fit[0] ? String(fit[0].classroomId) : '';
+}
+
 /* ---------- 教室容量校验（2026-10-20）：行业标配「人数→容量匹配」，数据都有、此前没用 ---------- */
-/** 新增课次：所选教室容量 < 所选课程选课人数 ⇒ 提示（不硬拦，教室紧张时管理员自行取舍） */
+/** 这节用的教室名：教室字段在「高级设置」里、默认收起，补单节时把结果直接写在提示行上 */
+const presetRoomName = computed(() => {
+  const hit = classroomsAll.value.find(r => String(r.classroomId) === form.classroomId);
+  return hit?.name || '';
+});
+/**
+ * 这节实际要坐多少人（2026-12-01）。
+ * ★ 课程级 `studentCount` 是**该课所有教学班合计**（高等数学 A = 4 个班 × 50 = 200），
+ *   拿它比教室容量会把「50 人教室坐 40 人」判成爆满——多教学班下必误报。
+ *   优先取本条教学班的人数，取不到再回落课程级。
+ */
+const createStudentCount = computed(() => {
+  const offs = offeringByCourse.value[String(form.courseId)] ?? [];
+  const off =
+    (presetOfferingId.value && offs.find(o => String(o.offeringId) === String(presetOfferingId.value))) || offs[0];
+  const n = Number(off?.studentCount ?? poolCourses.value.find(c => String(c.courseId) === form.courseId)?.studentCount ?? 0);
+  return Number.isFinite(n) ? n : 0;
+});
+/** 新增课次：所选教室容量 < 这节实际人数 ⇒ 提示（不硬拦，教室紧张时管理员自行取舍） */
 const createCapacityWarn = computed(() => {
   const room = classroomsAll.value.find(r => String(r.classroomId) === form.classroomId);
+  const need = createStudentCount.value;
+  if (!room || !need) return '';
+  if (need <= (room.capacity ?? Number.MAX_SAFE_INTEGER)) return '';
   const course = poolCourses.value.find(c => String(c.courseId) === form.courseId);
-  if (!room || course?.studentCount === undefined || course.studentCount === null) return '';
-  return (course.studentCount ?? 0) > (room.capacity ?? Number.MAX_SAFE_INTEGER)
-    ? `该教室容量 ${room.capacity} 人，小于「${course.courseName ?? '该课程'}」的 ${course.studentCount} 名学生`
-    : '';
+  const who = form.clazzName.trim() || course?.courseName || '该课程';
+  return `该教室容量 ${room.capacity} 人，小于「${who}」的 ${need} 名学生`;
 });
 /** 课次详情：同口径 */
 const detailCapacityWarn = computed(() => {
@@ -4031,19 +4090,38 @@ async function prefillTeachingForCell(courseId: string, offeringId = '') {
   }
   // 异步回来时用户可能已经改选课程/已关闭弹窗 ⇒ 只在课程未变时写回
   if (String(form.courseId || '') !== key) return;
+  // 点空格/拖入且用户没指定教室 ⇒ 按落点自动配一间（2026-12-01，见 autoPickRoom）
+  const fillRoom = (count?: number | null) => {
+    if (!createPresetCell.value || form.classroomId || !classroomsAll.value.length) return;
+    const id = autoPickRoom(form.weekday, form.periodNo, Number(count ?? 0) || 0);
+    if (!id) return;
+    form.classroomId = id;
+    autoPickedRoom.value = id;
+  };
   // 指定了教学班（从某张卡点/拖进来）⇒ 用它自己的教师与班级，而不是永远第一条
   const picked = offeringId ? offs?.find(o => String(o.offeringId) === String(offeringId)) : undefined;
   if (picked) {
     if (picked.teacherId) form.teacherId = String(picked.teacherId);
     const own = picked.targetClasses?.[0];
     if (own) form.clazzName = prefilledClazz = own;
+    fillRoom(picked.studentCount);
     return;
   }
   const first = offs?.[0];
   if (!form.teacherId && first?.teacherId) form.teacherId = String(first.teacherId);
   const tc = first?.targetClasses?.[0];
   if (!form.clazzName.trim() && tc) form.clazzName = prefilledClazz = tc;
+  fillRoom(first?.studentCount);
 }
+
+/** 换星期/节次后重配教室：只重配「上次自动挑的」那一间，用户手动选过的房间不覆盖 */
+watch([() => form.weekday, () => form.periodNo], ([wd, pn]) => {
+  if (!createPresetCell.value || !autoPickedRoom.value) return;
+  if (form.classroomId !== autoPickedRoom.value) return;
+  const id = autoPickRoom(Number(wd) || 1, Number(pn) || 1, createStudentCount.value);
+  form.classroomId = id;
+  autoPickedRoom.value = id;
+});
 
 /**
  * 打开新增课次弹窗。
@@ -4072,6 +4150,7 @@ async function openCreate(
   majorNames.value = [];
   await loadPickers();
   form.classroomId = preset.classroomId ?? '';
+  autoPickedRoom.value = '';
   form.clazzName = filters.clazzName || '';
   prefilledClazz = '';
   form.weekday = weekday ?? 1;
@@ -7101,9 +7180,10 @@ watch(
           <span v-if="createPresetCell" class="small muted">大于 1 时可为每节分别选星期</span>
         </div>
         <!-- 排课设置 vs 本次只排节的差距（2026-11-23）：拖一次只落 1 节/周，课程配置是 2 节时
-             总节次只有一半，不说清就会被当成"课时对不上"。 -->
+             总节次只有一半，不说清就会被当成"课时对不上"。
+             ★ 2026-12-01：「仅本周一次」是**故意**只补一节，这时再报「只有 50%」纯属噪音，跳过。 -->
         <div
-          v-if="createPresetCell && createCfgWeekLessons > repeatForm.weekly"
+          v-if="createPresetCell && createCfgWeekLessons > repeatForm.weekly && repeatForm.mode !== 'once'"
           class="small"
           style="color: var(--warning, #b45309); width: 100%"
         >
@@ -7168,6 +7248,14 @@ watch(
           <el-select v-model="repeatForm.mode" style="flex: 1; min-width: 140px">
             <el-option v-for="(t, m) in REPEAT_TEXT" :key="m" :label="t" :value="m" />
           </el-select>
+        </div>
+        <!-- 「仅本周一次」不给周次输入（2026-11-30）：这一节的日期基准是**当前浏览周**，
+             不是弹窗里的起始周。原界面把周范围整行藏起来，用户没法确认补在哪一周，
+             补完还得翻周去找。这里直接把目标周写出来。 -->
+        <div v-if="createPresetCell && repeatForm.mode === 'once'" class="small muted" style="width: 100%">
+          只补 {{ browseWeekNo > 0 ? `第 ${browseWeekNo} 周` : '当前浏览这一周' }} 1 节 ·
+          {{ presetRoomName ? `教室 ${presetRoomName}` : '当格没有空闲教室，这节先不占教室（可在高级设置里指定）' }} ·
+          只插这一条，不改课程配置，该课已按配置排满也能补
         </div>
         <!-- 周起止（2026-11-09 会议 #6）：显式表达「从第 N 周排到第 M 周」，
              取代原来的裸周数 times —— 后者起点被隐式固定，插班/半学期场景无法表达。
