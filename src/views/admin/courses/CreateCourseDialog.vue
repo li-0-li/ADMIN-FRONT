@@ -113,6 +113,16 @@ const baseForm = reactive<CourseCreateBo>({
   courseType: '',
   description: ''
 });
+/**
+ * 选修类课程（2026-12-01 业主口径：「选修课的课程配置不该显示班级」）。
+ *
+ * 选修课面向的是可报名范围，不隶属某个行政班，所以第 2 步「开课信息」不出现
+ * 「上课班级」。白名单与排课页 `isElectiveCourse` 同口径（elective 选修 / general 通识选修），
+ * 其余性质（含专业核心、公共基础）仍按必修处理，照常要求选班级。
+ */
+const offerIsElective = computed(() =>
+  ['elective', 'general'].includes(String(baseForm.courseType ?? '').trim().toLowerCase())
+);
 const baseSaving = ref(false);
 const noGenerating = ref(false);
 const noChecking = ref(false);
@@ -671,7 +681,8 @@ function close() {
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="上课班级">
+      <!-- 选修课不显示「上课班级」（2026-12-01 业主口径）：它不隶属行政班 -->
+      <el-form-item v-if="!offerIsElective" label="上课班级">
         <el-select v-model="offerForm.clazzIds" placeholder="可多选；不选 = 不绑班级" multiple filterable clearable style="width: 100%">
           <el-option
             v-for="c in clazzes"

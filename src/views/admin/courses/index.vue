@@ -1795,8 +1795,11 @@ onMounted(async () => {
                 </div>
                 <div class="small muted">
                   {{ o.teacherName || '教师未知' }}
-                  <template v-if="(o.targetClasses ?? []).length"> · {{ o.targetClasses.join('、') }}</template>
-                  <template v-else-if="o.classKey"> · {{ o.classKey }}</template>
+                  <!-- 选修课不显示班级（2026-12-01 业主口径）：只留教师 -->
+                  <template v-if="!isElectiveType(detailCourse?.courseType)">
+                    <template v-if="(o.targetClasses ?? []).length"> · {{ o.targetClasses.join('、') }}</template>
+                    <template v-else-if="o.classKey"> · {{ o.classKey }}</template>
+                  </template>
                 </div>
                 <div class="small muted">
                   加课码 <b>{{ o.joinCode }}</b> ·
@@ -1812,21 +1815,17 @@ onMounted(async () => {
                   排课设置：<span style="color: var(--text, #344054)">{{ schedCfgLabel(o) }}</span>
                 </div>
                 <div v-if="schedCfgId === o.offeringId" class="cfg-block">
-                  <!-- 2026-11-26 业主口径：选修课先不开放学生自选 ⇒ 名单只按「面向班级」生成。
-                       不选班级不是「面向全校」，而是这门课没有任何学生（学生端课表也匹配不到）。 -->
-                  <div
-                    v-if="isElectiveType(detailCourse?.courseType) && !(schedCfgForm.clazzIds ?? []).length"
-                    class="small"
-                    style="color: var(--el-color-warning); margin-bottom: 6px"
-                  >
-                    选修课已不开放学生自选：不选班级就没有上课名单，学生也看不到这门课。
-                  </div>
+                  <!-- 2026-12-01 业主口径：选修课的课程配置不该显示班级 ⇒ 下面的「上课班级」整项不渲染。
+                       原来那条「不选班级就没有上课名单」的黄字提示随之撤掉：字段都不给人看了，
+                       再挂一条「你没选」的警告只会一直亮着且无法消除。库里的 target_classes 原样保留，
+                       保存时只在真正改过时才提交（见 saveSchedCfg 的 classChanged）。 -->
                   <!-- 抽屉只有 ~240px 可用宽，改成单列「定宽标签 + 数字框」网格：
                        填三个值即可，结束周与节次数由总学时自动派生（不再有「按学时算」按钮）。 -->
                   <div class="cfg-grid">
                     <!-- 授课教师（2026-11-25 业主）：教学班行头已经显示「哪位老师教这个班」，
                          编辑区再放一个教师下拉是重复输入，去掉。换教师走「新增教学班」重建一条。 -->
-                    <div class="cfg-cell">
+                    <!-- 选修课不显示班级（2026-12-01 业主口径）：选修不隶属行政班，名单不由这里定义 -->
+                    <div v-if="!isElectiveType(detailCourse?.courseType)" class="cfg-cell">
                       <span class="cfg-lab">上课班级</span>
                       <el-select
                         v-model="schedCfgForm.clazzIds"
@@ -1838,7 +1837,7 @@ onMounted(async () => {
                         clearable
                         class="cfg-num"
                         :loading="pickersLoading"
-                        placeholder="选修课也请选班级：名单按班级生成（学生暂不能自选）"
+                        placeholder="可多选；选多个班 = 合班上课"
                       >
                         <el-option v-for="c in clazzPicker" :key="c.value" :label="c.label" :value="c.value" />
                       </el-select>
@@ -1896,7 +1895,11 @@ onMounted(async () => {
                   </div>
                   <div class="cfg-actions">
                     <el-button size="small" type="primary" :loading="schedCfgSaving" @click="saveSchedCfg(o)">保存</el-button>
-                    <span v-if="schedCfgClassUnresolved" class="small" style="margin-left: 8px; color: var(--el-color-warning)">
+                    <span
+                      v-if="schedCfgClassUnresolved && !isElectiveType(detailCourse?.courseType)"
+                      class="small"
+                      style="margin-left: 8px; color: var(--el-color-warning)"
+                    >
                       班级与班级名单对不上，本次只能改教师与节奏
                     </span>
                   </div>

@@ -3596,6 +3596,16 @@ const form = reactive({ termId: '', courseId: '', teacherId: '', classroomId: ''
  *   已配好的课没有任何入口把第二个班加进来。
  */
 const formClazzNames = ref<string[]>([]);
+/**
+ * 当前弹窗所选课程是否**选修**（2026-12-01 业主口径：「选修课的课程配置不该显示班级」）。
+ *
+ * 选修课不隶属某个行政班：它面向的是可报名范围，不是某个班的固定课表，
+ * 所以「上课班级」这项在配置里不露面。库里已登记的 target_classes **不动**，
+ * 保存时也照旧只在「用户真的改过」才提交（隐藏 ⇒ 不会改 ⇒ 不会被清空）。
+ * 用 `natureOfCourse` 而不是直接读 courseType：课程软删/旧包缺字段时统一按必修处理，
+ * 宁可多显示一项，也不让选修课借「性质判不出来」溜过去。
+ */
+const cfgElective = computed(() => natureOfCourse(form.courseId) === 'elective');
 const createTitle = ref('新增课次');
 /** 打开弹窗时落点是否已定（从课表格子拖进来/点进来）：已定则节次沿用格子，不做自动分配（2026-11-17） */
 const createPresetCell = ref(false);
@@ -3896,15 +3906,19 @@ async function submitConfigOnly() {
     }
     // 配置模式的班级是多选（合班上课）：一次解析成 id 列表。解析不到说明班级下拉还没加载完，
     // 直接中止而不是「静默把没解析到的班丢掉」——那会让用户以为三个班都配上了。
+    // ★ 2026-12-01：选修课不显示班级（cfgElective），这里也就不解析——否则库里若有已删/改名的班级，
+    //   用户什么都没动却会被「班级数据未加载完成」拦下来，存不了节奏。
     const cfgClazzIds: string[] = [];
-    for (const n of formClazzNames.value) {
-      const cid = clazzIdByName.value[n];
-      if (!cid) {
-        ElMessage.warning(`班级「${n}」数据未加载完成，请刷新页面后重试`);
-        saving.value = false;
-        return;
+    if (!cfgElective.value) {
+      for (const n of formClazzNames.value) {
+        const cid = clazzIdByName.value[n];
+        if (!cid) {
+          ElMessage.warning(`班级「${n}」数据未加载完成，请刷新页面后重试`);
+          saving.value = false;
+          return;
+        }
+        cfgClazzIds.push(String(cid));
       }
-      cfgClazzIds.push(String(cid));
     }
     let offeringId = configOffering.value?.offeringId;
     if (!offeringId) {
@@ -7154,24 +7168,30 @@ watch(
            也可以一条里多选班级（三个班合班）。每条独立节奏、独立排课，切换即编辑对应那条。 -->
       <el-form-item v-if="!createPresetCell && configOfferings.length" label="教学班">
         <div class="cfg-offer-list">
+          <!-- 2026-12-01 业主：选修课不显示班级。这条 chip 原来写「教师 · 班级名单」，
+               选修课挂着 5 个班时又长又容易误读成「这门课属于这些行政班」，改成只写教师。 -->
           <button
             v-for="o in configOfferings"
             :key="o.offeringId"
             type="button"
             class="cfg-offer-chip"
             :class="{ 'is-active': String(o.offeringId) === String(configOffering?.offeringId) }"
-            :title="`切换到这条配置：${o.teacherName || '教师未知'} · ${(o.targetClasses ?? []).join('、') || '未绑班级'}`"
+            :title="cfgElective
+              ? `切换到这条配置：${o.teacherName || '教师未知'}`
+              : `切换到这条配置：${o.teacherName || '教师未知'} · ${(o.targetClasses ?? []).join('、') || '未绑班级'}`"
             @click="selectConfigOffering(o)"
           >
             <b>{{ o.teacherName || '教师未知' }}</b>
-            <span class="cfg-offer-cls">{{ (o.targetClasses ?? []).join('、') || '未绑班级' }}</span>
+            <span v-if="!cfgElective" class="cfg-offer-cls">{{ (o.targetClasses ?? []).join('、') || '未绑班级' }}</span>
           </button>
           <button type="button" class="cfg-offer-add" @click="startNewConfigOffering">
             <ZkIcon name="plus" :size="12" /> 新增教学班
           </button>
         </div>
         <div class="small muted" style="width: 100%">
-          同一门课可以拆成多个教学班：换教师或换班级就点「新增教学班」，各条独立配置节奏、独立排课。
+          {{ cfgElective
+            ? '同一门课可以由多位教师各带一拨学生：点「新增教学班」换教师，各条独立配置节奏、独立排课。'
+            : '同一门课可以拆成多个教学班：换教师或换班级就点「新增教学班」，各条独立配置节奏、独立排课。' }}
         </div>
       </el-form-item>
       <!-- 拖拽排课（2026-11-23 业主口径）：点格子的「+」只该选课程。教师、班级、周次都是排课上下文，
@@ -7235,8 +7255,9 @@ watch(
       </el-form-item>
       <!-- 课程配置模式（非拖拽）的班级是**多选**（2026-11-23）：业主 11-16 定案「一门课只允许一条配置」，
            所以「三个班一起上」只能落在一条配置里多选班级；原先这里是单选，已配好的课没有入口把
-           第二个班加进来。拖拽建课次仍走下面那个单选——一节具体的课只能落在一个班上。 -->
-      <el-form-item v-if="!createPresetCell" label="上课班级">
+           第二个班加进来。拖拽建课次仍走下面那个单选——一节具体的课只能落在一个班上。
+           ★ 2026-12-01 业主：「选修课的课程配置不该显示班级」⇒ 选修课整项不渲染（见 cfgElective）。 -->
+      <el-form-item v-if="!createPresetCell && !cfgElective" label="上课班级">
         <el-select
           v-model="formClazzNames"
           multiple
