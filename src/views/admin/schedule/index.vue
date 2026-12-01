@@ -96,8 +96,11 @@ const WEEKDAYS = [
 ];
 const CN = '一二三四五六日';
 const timeRange = (p: { start: string; end: string }) => `${p.start}–${p.end}`;
-/** 一周课次一般几十条；给足 pageSize，避免被后端默认 50 截断 */
-const PAGE_SIZE = 200;
+/** 一周课次一般几十条；给足 pageSize，避免被后端默认 50 截断
+ *  ★ 2026-12-01：这个请求带 includeDeleted=true（同一页里既有真课次，也有「放回待排」的软删签），
+ *  两种行共用这一页配额。原来 200 条时，只要软删行攒到 190+ 条，真课次就被挤出第一页，
+ *  表现为「课表只剩几节课」。1000 条 ≈ 一周真课次上限（5 班 × 25 节）的 8 倍，留够余量。 */
+const PAGE_SIZE = 1000;
 
 const pad = (n: number) => `${n}`.padStart(2, '0');
 const fmt = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
