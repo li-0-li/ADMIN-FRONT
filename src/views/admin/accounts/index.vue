@@ -371,6 +371,17 @@ function primaryRoleKey(row: AdminUserVo) {
   return (row.roleKeys ?? [])[0] ?? 'common';
 }
 
+/** 学生账号才有班级（教师/管理员 biz_user_ext 无 clazz_id） */
+const isStudentRow = (row: AdminUserVo) => (row.roleKeys ?? []).includes('student');
+
+/** 详情里的班级名：优先后端冗余的 `class_name`（建档快照，改名/软删后仍是历史原名）；
+ *  旧包没下发该字段时退到已经加载过的班级候选映射，最后才给破折号。 */
+function clazzText(row: AdminUserVo) {
+  if (row.className) return String(row.className);
+  const hit = clazzOptions.value.find(c => String(c.clazzId) === String(row.clazzId ?? ''));
+  return hit?.clazzName ? String(hit.clazzName) : '—';
+}
+
 /* ---------------- 超级管理员保护 ----------------
  * 若依口径：userId=1 为超管，后端停用/删除均拒绝（checkUserAllowed）。
  * 前端按用户拍板锁死其行操作，防止误操作产生「显示学生徽标的超管」这类误导展示。
@@ -940,6 +951,9 @@ const detailRow = ref<AdminUserVo | null>(null);
 function openDetail(row: AdminUserVo) {
   detailRow.value = row;
   detailVisible.value = true;
+  // 班级名兜底：后端正常会带 class_name（快照），万一旧包没带就拉一次班级候选来反查，
+  // 否则详情里只能显示 id 或破折号。（候选只拉一次，已加载则不重复请求）
+  if (isStudentRow(row) && !row.className && !clazzOptions.value.length) loadAdvOptions('clazz');
 }
 
 /* ---------------- F-1 账号足迹（登录记录 + 操作记录） ---------------- */
@@ -1373,6 +1387,9 @@ async function openFootprint(row: AdminUserVo) {
       <div class="pf-row"><span class="k">工号/学号</span><span>{{ detailRow.userNo || '—' }}</span></div>
       <div class="pf-row"><span class="k">所属学校</span><span>{{ detailRow.schoolName || '—' }}</span></div>
       <div class="pf-row"><span class="k">所属院系</span><span>{{ detailRow.deptName || '—' }}</span></div>
+      <!-- 学生账号补「所属班级」：学籍归属靠班级定位，详情里没有班级等于看不出这个学生属于哪个班。
+           教师/管理员没有班级（biz_user_ext 无 clazz_id），这一行不出现。 -->
+      <div v-if="isStudentRow(detailRow)" class="pf-row"><span class="k">所属班级</span><span>{{ clazzText(detailRow) }}</span></div>
       <div class="pf-row"><span class="k">创建时间</span><span>{{ detailRow.createTime || '—' }}</span></div>
       <div class="pf-row"><span class="k">首次登录需改密</span><span>{{ detailRow.mustChangePwd ? '是' : '否' }}</span></div>
     </div>

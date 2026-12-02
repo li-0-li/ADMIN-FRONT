@@ -28,6 +28,12 @@ export interface AdminUserVo {
    */
   clazzId?: string | null;
   clazzName?: string | null;
+  /**
+   * 行政班级名（`biz_user_ext.class_name`，后端 AdminUserMapper 里 `e.class_name as className`）。
+   * 2026-12-02 起用于账号详情展示：这是**建档时的班级名快照**，班级被改名/软删后仍保留历史原名，
+   * 所以展示优先级高于 `clazzName`（后者恒 null）。为空 ⇒ 该账号没挂班级（教师/管理员）。
+   */
+  className?: string | null;
   majorId?: string | null;
   userNo: string;
   bizStatus: string;

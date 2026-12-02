@@ -257,8 +257,14 @@ async function fetchTab(tab: TabKey, q: BasicDataQuery): Promise<{ list: Record<
   // 这里只出平铺全量：关键词/状态过滤与树形组装统一在 fetchList 做（导出与列表共用同一过滤口径）。
   const res = await listDeptTree();
   if (!res.ok) return { list: [], total: 0 };
-  const all = res.list.filter(d => d.delFlag !== '2');
-  const nameById = new Map(all.map(d => [String(d.deptId), d.deptName]));
+  /** 库里的活节点全集（含学校根）。下面两处口径不同，别混用：
+   *  · alive —— 取名用（子节点「上级院系」要显示「贵州大学」，根被隐藏了也得取到名字）
+   *  · all   —— 进列表用 */
+  const alive = res.list.filter(d => d.delFlag !== '2');
+  // 2026-12-02 业主口径：院系 tab 只列「学院/系」。学校根节点（parentId=0）不进列表——
+  // 学校在「学校」tab 已有，混进院系列表会让人误以为学校是一级院系。
+  const all = alive.filter(d => String(d.parentId ?? '0') !== '0');
+  const nameById = new Map(alive.map(d => [String(d.deptId), d.deptName]));
   const deriver = await buildSchoolDeriver();
   const flat = all.map(d => {
     const topId = (d.ancestors ?? '').split(',').filter(x => x !== '0')[0] ?? String(d.deptId);
@@ -540,11 +546,21 @@ async function openCreate() {
   // 关联下拉数据先备齐再开弹窗，避免弹窗里下拉是空的
   const keys = (FORM_FIELDS[active.value] ?? []).map(f => f.optionsKey).filter(Boolean) as ('majors' | 'schools')[];
   await Promise.all([...new Set(keys)].map(k => OPTION_LOADERS[k]()));
+  /** 院系「上级部门」默认值（2026-12-02）：列表只列学院/系，学校根节点已隐藏 ⇒ 上级留空建出来的
+   *  节点会落成 parentId=0 的第二个根，既不显示、也没有任何入口能把它挂回去。所以新增时默认挂到
+   *  现有根节点（学校）下。表单里的下拉不带 clearable，用户点不回空值。 */
+  let deptRootId = '';
+  if (active.value === 'dept') {
+    const tree = await listDeptTree();
+    const root = tree.ok ? tree.list.find(d => String(d.parentId ?? '0') === '0' && d.delFlag !== '2') : undefined;
+    if (root) deptRootId = String(root.deptId);
+  }
   formMode.value = 'create';
   const init: Record<string, unknown> = {};
   currentFields.value.forEach(f => {
     init[f.prop] = f.type === 'select' ? (f.options?.[0]?.value ?? '') : f.type === 'number' ? 0 : '';
   });
+  if (deptRootId) init.parentId = deptRootId;
   if (active.value === 'school') init.schoolId = undefined;
   Object.keys(form).forEach(k => delete form[k]);
   Object.assign(form, init);
@@ -709,9 +725,9 @@ const columns = computed<Col[]>(() => {
       return [
         { prop: 'deptName', label: '院系名称', link: true },
         { prop: 'deptId', label: '编号', align: 'center' },
-        { prop: 'parentName', label: '上级院系' },
-        // D1 纯数据方案推导出的归属（schoolName 空串=顶级不是学校节点，显示 —）
-        { prop: 'schoolName', label: '所属学校', render: r => (r.schoolName ? String(r.schoolName) : '—') },
+        { prop: 'parentName', label: '上级部门' },
+        // 2026-12-02 去掉「所属学校」列：列里每行都是同一个学校名（和已隐藏的根节点重复），
+        // 学校归属仍在行数据 schoolId 上（保留给上面的「学校」筛选），只是不再占一列。
         { prop: 'status', label: '状态', badge: r => statusCls(r.status), render: r => statusLabel(r.status) }
       ];
     case 'major':
@@ -987,7 +1003,7 @@ async function exportCsv() {
       <span class="small muted">
         共 {{ total }} 条记录<template v-if="hasActiveFilters || query.keyword">（已按当前条件过滤）</template>
         <span v-if="active === 'teacher' || active === 'student'">（数据来自账号接口，按角色过滤）</span>
-        <span v-else-if="active === 'dept'">（来自若依组织架构 sys_dept，删除前须先清空该院系下的用户）</span>
+        <span v-else-if="active === 'dept'">（来自若依组织架构 sys_dept，只列学院/系；学校节点在「学校」页签维护，删除前须先清空该院系下的用户）</span>
       </span>
       <el-pagination
         v-if="active !== 'dept'"
