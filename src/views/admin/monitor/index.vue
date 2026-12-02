@@ -711,9 +711,7 @@ const trendHint = computed(() => {
     <div v-else-if="!failed && !status" class="card card-pad mt16">
       <div class="center">
         <div class="icon-box lg gap-icon"><ZkIcon name="database" :size="26" /></div>
-        <div class="card-title gap-title2">后端返回了空状态</div>
-        <div class="small muted">响应里没有 jvm / db / redis 任何一个字段。</div>
-        <div class="small muted mt8">可能是接口版本与页面契约不一致，可点「立即刷新」重试。</div>
+        <div class="card-title gap-title2">暂无系统状态数据</div>
       </div>
     </div>
 
@@ -836,7 +834,7 @@ const trendHint = computed(() => {
               </b>
             </div>
             <div class="small muted mt8">
-              可用率后端无端点，未编造；运行时长来自 <code>uptimeMs</code>（JVM 自启动起）。
+              可用率暂无数据源；运行时长自服务启动起算。
             </div>
           </div>
 
@@ -848,12 +846,7 @@ const trendHint = computed(() => {
             <!-- 不用 el-empty：本仓从没引入过它的默认插图，实测渲染成一个灰块 -->
             <div class="center empty-box">
               <div class="icon-box lg gap-icon"><ZkIcon name="list-checks" :size="24" /></div>
-              <div class="small muted">
-                <code>GET /api/v1/admin/system/status</code> 不含课堂列表，本区块无数据源。
-              </div>
-              <div class="small muted mt8">
-                课堂数据在「课堂巡查」页（<code>/api/v1/admin/sessions</code>），本页不重复接。
-              </div>
+              <div class="small muted">课堂数据请到「课堂巡查」页查看。</div>
             </div>
           </div>
         </div>

@@ -1102,11 +1102,6 @@ async function openFootprint(row: AdminUserVo) {
           <el-select v-model="query.status" filterable clearable style="width: 110px" placeholder="全部状态" @change="onSearch">
             <el-option v-for="o in STATUS_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
-          <!-- 原 v-else-if 紧邻 advFilterSupported 的 template v-if；11-03 重排后角色/状态插到中间，
-               v-else-if 断链 ⇒ 改独立 v-if（与 template 的 v-if 条件互斥，逻辑等价） -->
-          <div v-if="advFilterSupported === false" class="small muted" style="width: 100%">
-            学校/专业/班级筛选暂不可用：当前后端运行包还没有这三个筛选维度（参数会被忽略，为免「选了却不筛」已隐藏）。后端换包后自动出现，无需改前端。
-          </div>
         </div>
       </div>
       <!-- 搜索整体单元（与课程审核页同款）：占位文案用覆盖层，物理杜绝选中复制 -->
@@ -1218,8 +1213,7 @@ async function openFootprint(row: AdminUserVo) {
         <div class="empty-block">
           <ZkIcon name="users" :size="26" />
           <div class="empty-title">{{ loadError ? '数据未取到' : '没有符合条件的账号' }}</div>
-          <div v-if="loadError" class="small muted">原因见上方提示条，可点「重新加载」重试。</div>
-          <div v-else class="small muted">
+          <div v-if="!loadError" class="small muted">
             当前「关键词 / 角色 / 状态 / 院系」组合下没有账号。可点上方「重置」清空筛选，或用「新增账号」建号。
           </div>
         </div>

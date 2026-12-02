@@ -670,10 +670,10 @@ onMounted(async () => {
   <div class="page-head">
     <h1>全校学情统计看板</h1>
     <div class="actions">
-      <button class="btn btn-outline" :disabled="loading" title="按当前筛选维度重新拉一次数据，不清空筛选；下拉字典不重拉" @click="onRefresh">
+      <button class="btn btn-outline" :disabled="loading" title="刷新数据（不清空筛选）" @click="onRefresh">
         <ZkIcon name="refresh-cw" :size="16" style="margin-right: 4px" />刷新
       </button>
-      <button class="btn btn-outline" title="按上方筛选维度导出本页全部表格数据（CSV）" @click="onExport">
+      <button class="btn btn-outline" title="导出本页数据（CSV）" @click="onExport">
         <ZkIcon name="download" :size="16" style="margin-right: 4px" />导出当前筛选报表
       </button>
     </div>
@@ -694,7 +694,7 @@ onMounted(async () => {
            10-28 更正：原 title 写「演示库当前没有课程-专业关联数据，选中后各块为空」已失实
            （10-20 补种 major 后 course.major 已有值：全部学期下「计算机科学与技术」命中 7 门课 / 64 份已批改成绩）。
            这里只写机制、不写具体门数与份数 —— 数字会随补种与学期筛选漂移，写死一次就等着下次失实。 -->
-      <el-select v-model="filters.major" class="f-sel" placeholder="全部专业" clearable filterable title="按课程的专业（course.major 文本列）过滤；演示库已有课程关联到专业，选中后各块正常出数">
+      <el-select v-model="filters.major" class="f-sel" placeholder="全部专业" clearable filterable title="按课程专业过滤">
         <el-option v-for="m in majors" :key="m" :label="m" :value="m" />
       </el-select>
       <!-- 课程：需求文档（三级功能清单+原型）的第三维；按 course.course_id 过滤 -->
@@ -974,7 +974,7 @@ onMounted(async () => {
         </table>
         </div>
         <div class="between" style="padding: 12px 16px">
-          <span class="small muted">共 {{ prepAggs.length }} 个{{ prepDim === 'dept' ? '院系' : '课程' }}（点击行下钻教师明细）</span>
+          <span class="small muted">共 {{ prepAggs.length }} 个{{ prepDim === 'dept' ? '院系' : '课程' }}</span>
           <span class="small muted">按备课完成率升序排列（滞后在前）· 数据随本页聚合拉取{{ loadedAt ? `，${loadedAt}` : '' }}</span>
         </div>
       </div>
@@ -1066,7 +1066,7 @@ onMounted(async () => {
             0% 无法区分「本学期没有已发布实验任务」与「有任务但无人提交」
           </p>
           <p v-else-if="expRate === null" class="small muted" style="text-align: center; margin-top: 4px">
-            暂无实验任务数据（接口未返回完成率）
+            暂无实验任务数据
           </p>
         </div>
       </div>
@@ -1149,11 +1149,9 @@ onMounted(async () => {
       <template v-if="loadError">
         <p class="empty-main">学情数据读取失败</p>
         <p class="small muted" style="margin-top: 6px">{{ loadError }}</p>
-        <p class="small muted" style="margin-top: 6px">若反复失败，先确认登录未过期、后端 8080 与数据库隧道都在。</p>
       </template>
       <template v-else>
         <p class="empty-main">当前筛选范围内没有可比对的数据</p>
-        <p class="small muted" style="margin-top: 6px">试试放宽筛选（清空院系 / 专业 / 课程），或换一个学期。</p>
       </template>
       <button class="btn btn-outline" style="margin-top: 12px" @click="load">
         <ZkIcon name="refresh-cw" :size="14" style="margin-right: 4px" />重新加载

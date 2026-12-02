@@ -1,0 +1,6 @@
+owner: t01 寇豆码
+claimed_at: 2026-11-10
+scope: src/views/admin/schedule/index.vue —— 会议#6/#11 周起止 + A4 弹窗学期下拉
+status: released
+released_at: 2026-11-10 15:20
+note: 已随 commit 1656b0d 提交，vue-tsc EXIT=0、vite build EXIT=0（3421 modules）

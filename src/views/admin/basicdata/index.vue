@@ -985,7 +985,7 @@ async function exportCsv() {
           <!-- 空态优先级：有筛选/关键词时先说「没匹配」（0 行是筛出来的，说「暂无数据」会误导），
                无条件 0 行才落到各 tab 的数据源说明 -->
           <template v-if="query.keyword || hasActiveFilters">没有匹配当前{{ query.keyword ? '关键词' : '筛选条件' }}的记录</template>
-          <template v-else-if="active === 'teacher' || active === 'student'">暂无数据（数据源＝账号接口按角色过滤）</template>
+          <template v-else-if="active === 'teacher' || active === 'student'">暂无数据</template>
           <!-- 学校为空是最危险的空态：建课会直接 422，且没有学校就没有归属根 -->
           <template v-else-if="active === 'school'">
             还没有学校。学校是课程、院系、班级与课次的归属根，建课默认落到第一所启用学校；创建后勿删除，下线请改用停用。

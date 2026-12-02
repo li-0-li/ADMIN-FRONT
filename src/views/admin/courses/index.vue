@@ -1338,7 +1338,7 @@ onMounted(async () => {
       <el-button
         class="tb-icon"
         :loading="loading"
-        title="刷新列表（保留当前筛选与排序）"
+        title="刷新列表"
         @click="refreshAll"
       >
         <ZkIcon v-if="!loading" name="refresh-cw" :size="15" />
@@ -1346,7 +1346,7 @@ onMounted(async () => {
       <!-- 列设置：次要列可藏、主键列锁定；选择存 localStorage -->
       <el-popover placement="bottom-start" :width="200" trigger="click">
         <template #reference>
-          <el-button class="tb-icon" title="列设置（选择要显示的列）">
+          <el-button class="tb-icon" title="列设置">
             <ZkIcon name="list-checks" :size="15" />
           </el-button>
         </template>
@@ -1366,7 +1366,7 @@ onMounted(async () => {
       <!-- 筛选视图：把当前条件组合存下来，下次一键回到 -->
       <el-popover placement="bottom-start" :width="260" trigger="click">
         <template #reference>
-          <el-button class="tb-icon" title="筛选视图（保存 / 应用筛选组合）">
+          <el-button class="tb-icon" title="筛选视图">
             <ZkIcon name="book-open" :size="15" />
           </el-button>
         </template>
@@ -1628,11 +1628,7 @@ onMounted(async () => {
           <div class="empty-block">
             <ZkIcon name="book-open" :size="26" />
             <div class="empty-title">{{ loadError ? '数据未取到' : hasFilter ? '当前筛选条件下没有课程' : '还没有课程' }}</div>
-            <div v-if="loadError" class="small muted">原因见上方提示条，也可点下方按钮重试。</div>
-            <div v-else-if="hasFilter" class="small muted">
-              课程可能被关键词/学期/状态/排课情况条件排除了，清空条件即可看到全部。
-            </div>
-            <div v-else class="small muted">点右上角「新建课程」创建第一门基础课程。</div>
+            <div v-if="!loadError && !hasFilter" class="small muted">点右上角「新建课程」创建第一门基础课程。</div>
             <div class="empty-actions">
               <el-button v-if="loadError" size="small" @click="fetchList">
                 <ZkIcon name="refresh-cw" :size="14" style="margin-right: 4px" />重新加载

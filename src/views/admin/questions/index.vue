@@ -546,9 +546,7 @@ onMounted(async () => {
           <div class="empty-title">
             {{ !courseId ? '先选一门课程' : loadError ? '数据未取到' : hasFilter ? '当前筛选下没有题目' : '这门课还没有题目' }}
           </div>
-          <div v-if="!courseId" class="small muted">题库按课程存放，选好课程后这里会列出它的全部题目。</div>
-          <div v-else-if="loadError" class="small muted">{{ loadError }}</div>
-          <div v-else-if="hasFilter" class="small muted">题型 / 难度 / 关键词可能把结果排除了，清空条件即可看到全部。</div>
+          <div v-if="loadError" class="small muted">{{ loadError }}</div>
           <div v-else-if="canAdd" class="small muted">点右上角「新增题目」录入第一道题。</div>
           <div v-else class="small muted">这门课还没有题目；当前账号无新增权限，请联系有权限的同事录入。</div>
           <div class="empty-actions">

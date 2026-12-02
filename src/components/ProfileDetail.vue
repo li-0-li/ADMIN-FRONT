@@ -138,7 +138,6 @@ watch(() => props.userId, () => { termFilter.value = ''; });
       <div class="empty-block">
         <ZkIcon :name="isTeacher ? 'graduation-cap' : 'user'" :size="26" />
         <div class="empty-title">{{ isTeacher ? '从左侧选择一位教师' : '从左侧选择一位学生' }}</div>
-        <div class="small muted">选中后这里显示资料、可授课程与授课记录。</div>
       </div>
     </template>
 
@@ -172,7 +171,7 @@ watch(() => props.userId, () => { termFilter.value = ''; });
             {{ (c as Record<string, unknown>).courseName ?? (c as Record<string, unknown>).name ?? '—' }}
           </span>
         </div>
-        <div v-else class="small muted">还没有登记可授课程（接口返回空数组）。</div>
+        <div v-else class="small muted">还没有登记可授课程。</div>
       </section>
 
       <!-- ③ 授课 / 选课记录（按学期分组） -->

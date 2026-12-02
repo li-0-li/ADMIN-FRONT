@@ -298,7 +298,6 @@ onBeforeUnmount(() => {
         <div v-else-if="!rows.length && !listLoading" class="empty-block">
           <ZkIcon :name="isTeacher ? 'graduation-cap' : 'user'" :size="24" />
           <div class="empty-title">{{ hasFilter ? '没有符合筛选条件的账号' : (isTeacher ? '还没有教师账号' : '还没有学生账号') }}</div>
-          <div v-if="hasFilter" class="small muted">换个关键词，或清掉筛选条件再看。</div>
         </div>
         <div
           v-for="r in rows"

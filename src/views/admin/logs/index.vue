@@ -203,7 +203,6 @@
       <div v-else-if="!loading && !rows.length" class="empty">
         <span class="empty-icon ok"><ZkIcon name="file-text" :size="22" /></span>
         <p class="empty-main">当前筛选条件下没有日志</p>
-        <p class="small muted">可放宽时间范围，或清空关键词后重试。</p>
       </div>
     </div>
 

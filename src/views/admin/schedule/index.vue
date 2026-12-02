@@ -6250,7 +6250,7 @@ watch(
         v-if="anyFilter"
         class="btn btn-outline btn-sm"
         type="button"
-        title="清空学期/专业/课程/班级/教师/教室全部筛选，回到整周课表"
+        title="清空全部筛选"
         @click="clearFilters"
       >
         <ZkIcon name="refresh-cw" :size="13" style="margin-right: 4px" />清空筛选
@@ -6290,12 +6290,12 @@ watch(
         —— 拖到下方课表格子完成排课
       </span>
       <span class="spacer" style="flex: 1"></span>
-      <button class="btn btn-outline btn-sm" title="展开全部待排课程（可搜索筛选、可拖动）" @click="openPoolPanel">
+      <button class="btn btn-outline btn-sm" title="展开待排课程" @click="openPoolPanel">
         <ZkIcon name="eye" :size="13" style="margin-right: 4px" />展开
       </button>
       <!-- 「添加课程」原按钮名会让人以为在加基础课程（实际上是新建 1 节课次），与页头「手动排课」
            同一个动作 ⇒ 改名对齐，避免两处按钮看着是两个功能 -->
-      <button v-if="canCreate" class="btn btn-outline btn-sm" title="新建 1 节课次（等同页头「手动排课」）" @click="openCreate(null, null)">
+      <button v-if="canCreate" class="btn btn-outline btn-sm" title="新建课次" @click="openCreate(null, null)">
         <ZkIcon name="plus" :size="13" style="margin-right: 4px" />新建课次
       </button>
       <span v-if="draggingCourse" class="badge badge-info">
@@ -7302,7 +7302,6 @@ watch(
       <el-form-item v-if="createPresetCell && advancedOpen" label="上课时间">
         <div class="slot-fixed">
           <b>{{ createSlotLabel }}</b>
-          <span class="small muted">来自课表格子，要换时间请拖到别的格子</span>
         </div>
       </el-form-item>
       <!-- 每周节数（2026-10-20）：一周多节的课一次排完

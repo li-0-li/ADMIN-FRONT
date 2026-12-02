@@ -149,31 +149,18 @@ async function onLogin() {
           </div>
           <div class="between">
             <label class="chk"><input type="checkbox" /> 记住我</label>
-            <a href="javascript:void(0)" @click="ElMessage.info('找回密码：后端暂未提供接口')">忘记密码？</a>
+            <a href="javascript:void(0)" @click="ElMessage.info('请联系系统管理员重置密码')">忘记密码？</a>
           </div>
         </template>
 
         <div v-else class="bind-note">
           <ZkIcon name="shield-check" :size="14" />
-          <span>
-            该登录方式后端暂未提供接口（当前接口清单里只有账号密码登录 / 注册 / 图形验证码），
-            按缺口处理，未接假数据。
-          </span>
+          <span>暂不支持该登录方式，请使用账号密码登录。</span>
         </div>
 
         <button class="btn btn-primary btn-block" style="padding: 12px" :disabled="loading" @click="onLogin">
           {{ loading ? '登录中…' : '登 录' }}
         </button>
-
-        <details class="demo">
-          <summary>本地演示账号（点击展开）</summary>
-          <div class="demo-body">
-            <div><code>admin</code> / <code>admin123</code> — 系统管理员</div>
-            <div><code>demo_teacher</code> / <code>admin123</code> — 教师</div>
-            <div><code>demo_stu01</code> / <code>admin123</code> — 学生</div>
-            <div class="muted" style="margin-top: 6px">账号来自本地演示库；本端只放行管理员。师生账号即学号/工号，登录只认账号，不支持手机号/邮箱。</div>
-          </div>
-        </details>
       </div>
     </div>
   </div>
@@ -273,34 +260,5 @@ async function onLogin() {
 .bind-note svg {
   margin-top: 2px;
   color: var(--brand-600);
-}
-.demo {
-  margin-top: 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-}
-.demo > summary {
-  padding: 9px 12px;
-  font-size: 12px;
-  color: var(--ink-500);
-  cursor: pointer;
-  background: var(--bg-subtle);
-  list-style: none;
-}
-.demo > summary::-webkit-details-marker {
-  display: none;
-}
-.demo-body {
-  padding: 10px 12px;
-  font-size: 12px;
-  color: var(--ink-600);
-  line-height: 1.9;
-}
-.demo-body code {
-  background: var(--bg-soft);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11.5px;
 }
 </style>
