@@ -165,9 +165,13 @@ async function onGenerateNo() {
     const res = await nextCourseNo();
     baseForm.courseNo = res.courseNo;
     courseNoError.value = '';
-  } catch {
-    /* silent 请求：失败红字提示，不打断手填 */
-    courseNoError.value = '取号失败，请手填编号';
+  } catch (e) {
+    /* silent 请求：失败红字提示，不打断手填。
+       ★ 必须透传后端原话：笼统的「取号失败」会把「课程编号流水已达上限 KC999999」这类
+       真原因吞掉，用户只看到编号为空 + 下一步被必填拦住，无从判断。 */
+    const msg = ((e as Error)?.message || '').trim();
+    courseNoError.value =
+      msg && msg !== '请求失败' ? `${msg}（也可手填一个未被占用的编号）` : '取号失败，请手填编号';
   } finally {
     noGenerating.value = false;
   }
