@@ -69,8 +69,10 @@ async function onLogin() {
       uuid: captcha.uuid
     });
     ElMessage.success('登录成功');
-    const redirect = (route.query.redirect as string | undefined) ?? '/admin/dashboard';
-    router.replace(redirect);
+    // 管理端登录后固定回「后台管理」。
+    // 不再读 ?redirect=：token 过期被踢回登录时 URL 会带上次停留页，
+    // 导致登录后落到课程总览等业务页，与「管理员登进来应看到后台管理」的预期不符。
+    router.replace('/admin/dashboard');
   } catch (error) {
     ElMessage.error((error as Error)?.message ?? '登录失败');
     if (captcha.enabled) {
