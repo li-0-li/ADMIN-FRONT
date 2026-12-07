@@ -54,6 +54,16 @@ adminChildren.push({
   meta: { title: '角色管理', icon: 'shield-check' }
 });
 
+// 个人信息：本人资料页，同样不进左侧菜单——入口在右上角头像菜单「个人信息」，
+// 与学生端 `/student/#/student/profile`、教师端 `/teacher/#/profile` 的位置一致。
+// ★ 该页只读自己、不涉及他人账号，因此**不需要 hasPermi**（所有登录账号都该能看自己的资料）。
+adminChildren.push({
+  path: 'profile',
+  name: 'AdminProfile',
+  component: () => import('@/views/admin/profile/index.vue'),
+  meta: { title: '个人信息', icon: 'user', menuPath: '/admin/profile' }
+});
+
 export const routes: RouteRecordRaw[] = [
   {
     path: '/login',

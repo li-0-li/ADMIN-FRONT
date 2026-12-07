@@ -42,6 +42,58 @@ export function apiUpdatePwd(oldPassword: string, newPassword: string) {
   return request<never>({ url: '/system/user/profile/updatePwd', method: 'put', data: { oldPassword, newPassword } });
 }
 
+/** 本人档案（若依原生 `GET /system/user/profile`，`data` 是完整 SysUser，角色/岗位在顶层） */
+export interface MyProfile {
+  userId?: number;
+  userName?: string;
+  nickName?: string;
+  email?: string | null;
+  phonenumber?: string | null;
+  sex?: string | null;
+  avatar?: string | null;
+  status?: string;
+  remark?: string | null;
+  createTime?: string;
+  loginDate?: string;
+  loginIp?: string;
+  pwdUpdateDate?: string;
+  dept?: { deptId?: number; deptName?: string } | null;
+  roles?: { roleId?: number; roleName?: string; roleKey?: string }[];
+}
+
+/**
+ * 读本人档案。**必须用 rawRequest**：`roleGroup` / `postGroup` 与 `data` 平级，
+ * 走 `request` 会被解包掉两层只剩 user。
+ */
+export function apiMyProfile() {
+  return rawRequest<MyProfile>({ url: '/system/user/profile', method: 'get' });
+}
+
+/**
+ * 改本人资料。后端（SysProfileController#updateProfile）**只取这 4 个字段**：
+ * nickName / email / phonenumber / sex；多传的字段会被静默丢弃，所以这里也只送这 4 个。
+ * 手机号、邮箱后端会做唯一性校验，重复会返回 `code=500` + 具体文案。
+ */
+export function apiUpdateMyProfile(data: {
+  nickName: string;
+  email: string;
+  phonenumber: string;
+  sex: string;
+}) {
+  return rawRequest<never>({ url: '/system/user/profile', method: 'put', data });
+}
+
+/**
+ * 上传头像：后端字段名是 **avatarfile**（不是 avatar），成功后在响应**顶层**回 `imgUrl`
+ * （形如 `/profile/avatar/2026/12/07/xxx.png`，由若依资源映射 `/profile/**` 提供，
+ *  前端 vite 与 p04 网关都已把 `/profile` 转发到后端）。
+ */
+export function apiUploadAvatar(file: File) {
+  const form = new FormData();
+  form.append('avatarfile', file);
+  return rawRequest<never>({ url: '/system/user/profile/avatar', method: 'post', data: form });
+}
+
 /**
  * 登出：api-docs 里**没有 /logout 路径**（后端未提供），所以只做本地登出。
  * 若后端后续补齐，这里换成真实调用即可。

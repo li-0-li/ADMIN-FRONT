@@ -4,6 +4,7 @@ import { apiGetInfo, apiLogin, apiLogout, type LoginPayload } from '@/api/auth';
 import { TOKEN_KEY } from '@/api/request';
 
 const NICK_KEY = 'zk_admin_nick';
+const AVATAR_KEY = 'zk_admin_avatar';
 
 export const useUserStore = defineStore('user', () => {
   const token = ref<string>(localStorage.getItem(TOKEN_KEY) ?? '');
@@ -16,6 +17,11 @@ export const useUserStore = defineStore('user', () => {
    * 后端没给就是 null，由调用方决定兜底）。此前 store 不保留该字段，页面「学校根」只能取常量 `'200'`。
    */
   const deptId = ref<string | null>(null);
+  /**
+   * 头像相对路径（如 `/profile/avatar/2026/12/07/x.png`）。`/getInfo` 已下发该字段，
+   * 以前 store 不接，导致「上传头像成功但满站看不到自己的头像」——头像只能靠首字母兜底。
+   */
+  const avatar = ref<string>(String(localStorage.getItem(AVATAR_KEY) ?? ''));
 
   const isLogin = computed(() => token.value.length > 0);
 
@@ -31,6 +37,13 @@ export const useUserStore = defineStore('user', () => {
     else localStorage.removeItem(TOKEN_KEY);
   }
 
+  /** 头像变化后同步到 localStorage：刷新页面时顶部栏先拿到旧值再被 /getInfo 覆盖，不闪空 */
+  function setAvatar(value: string) {
+    avatar.value = value;
+    if (value) localStorage.setItem(AVATAR_KEY, value);
+    else localStorage.removeItem(AVATAR_KEY);
+  }
+
   async function fetchUserInfo() {
     const res = await apiGetInfo();
     if (res.code !== 200) {
@@ -43,6 +56,7 @@ export const useUserStore = defineStore('user', () => {
     nickName.value = String(user.nickName ?? username.value);
     const rawDeptId = user.deptId;
     deptId.value = rawDeptId === undefined || rawDeptId === null ? null : String(rawDeptId);
+    setAvatar(String(user.avatar ?? ''));
     if (nickName.value) localStorage.setItem(NICK_KEY, nickName.value);
   }
 
@@ -63,7 +77,23 @@ export const useUserStore = defineStore('user', () => {
     roles.value = [];
     permissions.value = [];
     deptId.value = null;
+    setAvatar('');
   }
 
-  return { token, username, nickName, roles, permissions, deptId, isLogin, hasPermi, setToken, fetchUserInfo, login, logout };
+  return {
+    token,
+    username,
+    nickName,
+    avatar,
+    roles,
+    permissions,
+    deptId,
+    isLogin,
+    hasPermi,
+    setToken,
+    setAvatar,
+    fetchUserInfo,
+    login,
+    logout
+  };
 });
