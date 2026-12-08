@@ -74,10 +74,12 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const proxyTarget = env.VITE_PROXY_TARGET || 'http://127.0.0.1:8080';
   // 构建前采样：此时 dist/ 尚未被覆盖，dirty 反映的是源码工作区状态
+  // 必须排除 dist/：dist 是纳管产物，本流程会先把它移走再重构建，
+  // 不排除的话 worktreeDirty 恒为 true，判据失效。
   const vcs = collectGitInfo();
   let dirty = false;
   try {
-    dirty = execSync('git status --porcelain', { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().length > 0;
+    dirty = execSync('git status --porcelain -- . ":(exclude)dist"', { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().length > 0;
   } catch {
     dirty = true;
   }
