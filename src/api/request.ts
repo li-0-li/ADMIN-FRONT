@@ -58,10 +58,14 @@ export async function rawRequest<T = unknown>(config: ApiRequestConfig): Promise
     const res = await http.request<ApiEnvelope<T>>(axiosConfig);
     return res.data ?? {};
   } catch (error) {
-    const status = (error as { response?: { status?: number } })?.response?.status;
+    const status = (error as { response?: { status?: number; data?: { msg?: string } } })?.response?.status;
     if (status === 401) {
-      // 401 不静默：这不是「可降级」场景，静默会把用户留在没登录的坏状态里
-      ElMessage.error('登录已失效，请重新登录');
+      // 401 不静默：这不是「可降级」场景，静默会把用户留在没登录的坏状态里。
+      // ZH-0027：被「后登录踢前登录」顶掉时后端会给一句明确提示（账号已在其他设备登录），
+      // 这种情况要原样展示，否则用户只看到「登录已失效」根本不知道发生了什么。
+      const serverMsg = (error as { response?: { data?: { msg?: string } } })?.response?.data?.msg;
+      const kicked = typeof serverMsg === 'string' && serverMsg.includes('其他设备');
+      ElMessage.error(kicked ? serverMsg : '登录已失效，请重新登录');
       gotoLogin();
     } else if (!silent) {
       ElMessage.error((error as Error)?.message ?? '网络异常');
