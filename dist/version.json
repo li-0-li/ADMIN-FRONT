@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "578e997c82da3508872cf3ab458be4018ee7558b",
-  "commitShort": "578e997",
-  "commitTime": "2026-12-08T16:38:38+08:00",
-  "commitSubject": "build(admin): version.json 的 worktreeDirty 判定排除 dist 目录",
-  "buildTime": "2026-12-08T08:40:43.802Z",
+  "commit": "23f544fcc1f9986f783f5efc7da42df66b44aa46",
+  "commitShort": "23f544f",
+  "commitTime": "2026-12-09T09:40:48+08:00",
+  "commitSubject": "fix(admin): 登录态改 sessionStorage，多个标签页各自独立",
+  "buildTime": "2026-12-09T01:41:13.476Z",
   "worktreeDirty": false,
   "builder": "vite/zk-build-version"
 }
