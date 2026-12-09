@@ -9,6 +9,13 @@ import { ElMessage } from 'element-plus';
  */
 const SUCCESS_CODES = new Set([0, 200]);
 
+/**
+ * 登录态存 **sessionStorage（per-tab）**，不是 localStorage（per-origin）。
+ * ★ 原因：localStorage 同一浏览器所有标签页共享同一份 token，开第二个标签登录另一个账号
+ *   会把前一个标签的登录态覆盖掉 —— 现象就是「两个标签的个人信息都是最后登录那个人」。
+ *   sessionStorage 刷新不丢、关标签即登出、多标签各自独立。
+ * 注意：列设置/视图/排课撤销栈等 UI 偏好仍走 localStorage（跨标签共享是期望行为），别一起改。
+ */
 export const TOKEN_KEY = 'zk_admin_token';
 
 export interface ApiEnvelope<T = unknown> {
@@ -30,13 +37,13 @@ export type ApiRequestConfig = AxiosRequestConfig & { silent?: boolean };
 const http = axios.create({ baseURL: '/', timeout: 30000 });
 
 http.interceptors.request.use(config => {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const token = sessionStorage.getItem(TOKEN_KEY);
   if (token) config.headers.set('Authorization', `Bearer ${token}`);
   return config;
 });
 
 function gotoLogin() {
-  localStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
   // 登录页跟随部署 base（子路径 /admin/ 下为 /admin/login），不能写死根路径 /login（那是后端 POST 接口）
   const loginPath = import.meta.env.BASE_URL + 'login';
   if (!location.pathname.startsWith(loginPath)) {

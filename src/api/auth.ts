@@ -99,6 +99,6 @@ export function apiUploadAvatar(file: File) {
  * 若后端后续补齐，这里换成真实调用即可。
  */
 export function apiLogout(): ApiEnvelope {
-  localStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
   return { code: 200, msg: '本地登出' };
 }
