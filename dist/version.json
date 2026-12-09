@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "23f544fcc1f9986f783f5efc7da42df66b44aa46",
-  "commitShort": "23f544f",
-  "commitTime": "2026-12-09T09:40:48+08:00",
-  "commitSubject": "fix(admin): 登录态改 sessionStorage，多个标签页各自独立",
-  "buildTime": "2026-12-09T01:41:13.476Z",
+  "commit": "c55939abb888de58198ad21a101b93278f875145",
+  "commitShort": "c55939a",
+  "commitTime": "2026-12-09T10:17:56+08:00",
+  "commitSubject": "fix(admin): 师生管理补院系筛选/专业字段，账号管理清理筛选下拉噪声",
+  "buildTime": "2026-12-09T02:18:43.799Z",
   "worktreeDirty": false,
   "builder": "vite/zk-build-version"
 }
