@@ -102,3 +102,26 @@ export function apiLogout(): ApiEnvelope {
   sessionStorage.removeItem(TOKEN_KEY);
   return { code: 200, msg: '本地登出' };
 }
+
+/** 一台登录设备（一个在线会话）。后端只下发当前登录人自己的会话。 */
+export interface LoginSession {
+  tokenId: string;
+  browser?: string | null;
+  os?: string | null;
+  ipaddr?: string | null;
+  loginLocation?: string | null;
+  /** 毫秒时间戳 */
+  loginTime?: number | null;
+  /** 是不是当前这台设备（当前设备不允许从本页下线） */
+  current?: boolean;
+}
+
+/** 我的登录设备（/api/v1/admin/self/sessions，管理端新增口） */
+export function apiMySessions() {
+  return request<LoginSession[]>({ url: '/api/v1/admin/self/sessions', method: 'get' });
+}
+
+/** 下线我的某台设备。后端强校验会话归属，越权回 403。 */
+export function apiLogoutSession(tokenId: string) {
+  return request<never>({ url: `/api/v1/admin/self/sessions/${encodeURIComponent(tokenId)}`, method: 'delete' });
+}

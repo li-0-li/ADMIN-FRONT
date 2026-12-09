@@ -26,7 +26,10 @@ import {
   apiMyProfile,
   apiUpdateMyProfile,
   apiUploadAvatar,
-  type MyProfile
+  apiMySessions,
+  apiLogoutSession,
+  type MyProfile,
+  type LoginSession
 } from '@/api/auth';
 import { useUserStore } from '@/store/user';
 
@@ -43,6 +46,8 @@ const postGroup = ref('');
 
 const formRef = ref<FormInstance>();
 const fileInput = ref<HTMLInputElement>();
+/** 行内编辑：一次只允许改一项，避免多行同时挂输入框把行高撑乱 */
+const editing = ref<'' | 'nickName' | 'email' | 'phonenumber'>('');
 const form = reactive({ nickName: '', sex: '', email: '', phonenumber: '' });
 
 const userName = computed(() => String(profile.value?.userName ?? '—'));
@@ -216,382 +221,600 @@ async function onFileChange(event: Event) {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  void load();
+  void loadSessions();
+});
+
+/* ---------------- 登录设备 ----------------
+ * 数据来自 /api/v1/admin/self/sessions（管理端 12-09 新增）。
+ * ★ 原注释写「后端没有对应接口所以不画」，新增接口后该结论失效；
+ *   别按旧注释继续留白，否则业主会问「学生端有设备管理，管理端为什么没有」。 */
+const sessions = ref<LoginSession[]>([]);
+const sessionsLoading = ref(false);
+const showAllDevices = ref(false);
+/** 默认只露 2 台（当前 + 最可能的那台），够用又不把右栏撑太长 */
+const visibleSessions = computed(() =>
+  showAllDevices.value ? sessions.value : sessions.value.slice(0, 2)
+);
+
+async function loadSessions() {
+  sessionsLoading.value = true;
+  try {
+    const list = await apiMySessions();
+    sessions.value = Array.isArray(list) ? list : [];
+  } catch {
+    // request 层已经弹过提示；这里不再重复，保持设备区为空态
+    sessions.value = [];
+  } finally {
+    sessionsLoading.value = false;
+  }
+}
+
+async function logoutDevice(s: LoginSession) {
+  if (s.current) {
+    ElMessage.warning('当前设备请用右上角「退出登录」下线');
+    return;
+  }
+  try {
+    await apiLogoutSession(s.tokenId);
+    ElMessage.success('该设备已下线');
+    await loadSessions();
+  } catch (e) {
+    ElMessage.error((e as Error).message || '下线失败');
+  }
+}
+
+/** 毫秒时间戳 → yyyy-MM-dd HH:mm（设备列表到分钟就够） */
+function fmtTime(ms?: number | null) {
+  if (!ms) return '—';
+  const d = new Date(Number(ms));
+  if (Number.isNaN(d.getTime())) return '—';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 设备行标题：后端只给浏览器名（Chrome/Edge），补「浏览器」后缀更好读 */
+function deviceTitle(s: LoginSession) {
+  const b = (s.browser || '').trim();
+  // 若依 UA 解析对认不出的 UA 回 "Hacker"/"Unknown"，别把这两个词摆到页面上
+  if (!b || b === 'Unknown' || b === 'Hacker') return '未知浏览器';
+  return b.endsWith('浏览器') ? b : `${b} 浏览器`;
+}
+
+/** 系统名同理：UA 认不出时后端会给 Hacker，直接显示会像被入侵 */
+function osText(s: LoginSession) {
+  const o = (s.os || '').trim();
+  if (!o || o === 'Unknown' || o === 'Hacker') return '未知系统';
+  return o;
+}
+
+function refreshAll() {
+  void load();
+  void loadSessions();
+}
 </script>
 
 <template>
   <div class="profile-page">
     <div class="page-head">
-      <h1>个人信息</h1>
-      <div class="actions">
-        <el-button :loading="loading" @click="load">
-          <ZkIcon name="refresh-cw" :size="14" style="margin-right: 4px" />刷新
-        </el-button>
+      <div>
+        <h1>个人资料</h1>
+        <p class="page-sub">资料编辑 / 身份信息 / 账号安全 / 登录设备</p>
       </div>
+      <el-button :loading="loading || sessionsLoading" @click="refreshAll">
+        <ZkIcon name="refresh-cw" :size="14" style="margin-right: 4px" />刷新
+      </el-button>
     </div>
 
     <el-skeleton v-if="loading && !profile" :rows="8" animated />
 
-    <template v-else>
-      <!-- ① 身份条：与学生端/教师端的 hero 对齐，一屏内先看出「我是谁、什么角色、哪个部门」 -->
-      <section class="hero">
-        <div
-          class="hero-avatar"
-          :class="{ uploading }"
-          title="点击更换头像"
-          role="button"
-          tabindex="0"
-          @click="pickFile"
-          @keyup.enter="pickFile"
-        >
-          <img v-if="avatarUrl" :src="avatarUrl" alt="头像" />
-          <span v-else class="hero-initial">{{ initial }}</span>
-          <span class="hero-mask">
-            <ZkIcon name="upload" :size="14" />
-            {{ uploading ? '上传中' : '更换' }}
-          </span>
-          <input
-            ref="fileInput"
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            hidden
-            @change="onFileChange"
-          />
-        </div>
-
-        <div class="hero-main">
-          <div class="hero-name">
-            {{ profile?.nickName || '—' }}
-            <span class="hero-badge">{{ roleText }}</span>
-            <span class="badge" :class="isActive ? 'badge-success' : 'badge-neutral'">{{ statusText }}</span>
-          </div>
-          <div class="hero-sub">{{ deptName }}<template v-if="postText !== '—'"> · {{ postText }}</template></div>
-          <div class="hero-tip">JPG / PNG / WEBP · ≤10MB · 建议使用正方形图片</div>
-        </div>
-
-        <div class="hero-side">
-          <div class="hero-side-item">
-            <span class="k">登录账号</span>
-            <span class="v mono">{{ userName }}</span>
-          </div>
-          <div class="hero-side-item">
-            <span class="k">最后登录</span>
-            <span class="v">{{ profile?.loginDate || '—' }}</span>
-          </div>
-        </div>
-      </section>
-
-      <div class="grid-two">
-        <!-- ② 左：个人资料（只读身份 + 可编辑四项） -->
-        <section class="card card-pad">
-          <div class="card-title">个人资料</div>
-
-          <div class="kv-grid">
-            <div class="kv"><span class="k">登录账号</span><span class="v mono">{{ userName }}</span></div>
-            <div class="kv"><span class="k">用户编号</span><span class="v">{{ userId }}</span></div>
-            <div class="kv"><span class="k">所属部门</span><span class="v">{{ deptName }}</span></div>
-            <div class="kv"><span class="k">角色</span><span class="v">{{ roleText }}</span></div>
-            <div class="kv"><span class="k">岗位</span><span class="v">{{ postText }}</span></div>
-            <div class="kv"><span class="k">创建时间</span><span class="v">{{ profile?.createTime || '—' }}</span></div>
+    <div v-else class="layout">
+      <!-- 左：个人资料 + 身份信息 -->
+      <div class="main-col">
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">个人资料</div>
+              <div class="card-sub">资料编辑 / 身份信息 / 账号安全 / 登录设备</div>
+            </div>
           </div>
 
-          <el-divider style="margin: 18px 0 14px" />
-
-          <div class="sec-head">
-            <span class="sec-title">可编辑信息</span>
-            <span class="small muted">邮箱与手机号同时用于登录验证，修改后立即生效</span>
+          <div class="id-row">
+            <div
+              class="id-avatar"
+              :class="{ uploading }"
+              title="点击更换头像"
+              role="button"
+              tabindex="0"
+              @click="pickFile"
+              @keyup.enter="pickFile"
+            >
+              <img v-if="avatarUrl" :src="avatarUrl" alt="头像" />
+              <span v-else class="id-initial">{{ initial }}</span>
+              <span class="id-mask">
+                <ZkIcon name="upload" :size="13" />{{ uploading ? '上传中' : '更换' }}
+              </span>
+              <input
+                ref="fileInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                @change="onFileChange"
+              />
+            </div>
+            <div class="id-main">
+              <div class="id-name">{{ profile?.nickName || '—' }}</div>
+              <div class="id-sub">
+                <span class="badge badge-brand">{{ roleText }}</span>
+                <span>{{ deptName }}</span>
+                <template v-if="postText !== '—'">
+                  <span class="dot">·</span><span>{{ postText }}</span>
+                </template>
+              </div>
+            </div>
+            <el-button type="primary" :disabled="!dirty" :loading="saving" @click="save">保存</el-button>
           </div>
 
-          <el-form ref="formRef" :model="form" :rules="rules" label-width="84px" @submit.prevent>
-            <el-form-item label="昵称" prop="nickName">
-              <el-input v-model="form.nickName" maxlength="30" show-word-limit placeholder="请输入昵称" />
-            </el-form-item>
-            <el-form-item label="性别" prop="sex">
-              <el-radio-group v-model="form.sex">
-                <el-radio value="0">男</el-radio>
-                <el-radio value="1">女</el-radio>
-                <el-radio value="2">未知</el-radio>
-              </el-radio-group>
-            </el-form-item>
-            <el-form-item label="邮箱" prop="email">
-              <el-input v-model="form.email" placeholder="未绑定" />
-            </el-form-item>
-            <el-form-item label="手机号" prop="phonenumber">
-              <el-input v-model="form.phonenumber" maxlength="11" placeholder="未绑定" />
-            </el-form-item>
+          <el-form ref="formRef" :model="form" :rules="rules" class="kv-list" @submit.prevent>
+            <div class="kv-row">
+              <span class="k">账号标识</span>
+              <span class="v mono">{{ userName }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="k">昵称</span>
+              <span class="v">
+                <el-input
+                  v-if="editing === 'nickName'"
+                  v-model="form.nickName"
+                  size="small"
+                  maxlength="30"
+                  placeholder="请输入昵称"
+                  @keyup.enter="editing = ''"
+                />
+                <template v-else>
+                  <span class="val">{{ form.nickName || '—' }}</span>
+                  <el-button link type="primary" @click="editing = 'nickName'">修改</el-button>
+                </template>
+              </span>
+            </div>
+            <div class="kv-row">
+              <span class="k">邮箱</span>
+              <span class="v">
+                <el-input
+                  v-if="editing === 'email'"
+                  v-model="form.email"
+                  size="small"
+                  placeholder="未绑定"
+                  @keyup.enter="editing = ''"
+                />
+                <template v-else>
+                  <span class="val">{{ form.email || '未绑定' }}</span>
+                  <el-button link type="primary" @click="editing = 'email'">
+                    {{ form.email ? '修改' : '绑定' }}
+                  </el-button>
+                </template>
+              </span>
+            </div>
+            <div class="kv-row">
+              <span class="k">手机号</span>
+              <span class="v">
+                <el-input
+                  v-if="editing === 'phonenumber'"
+                  v-model="form.phonenumber"
+                  size="small"
+                  maxlength="11"
+                  placeholder="未绑定"
+                  @keyup.enter="editing = ''"
+                />
+                <template v-else>
+                  <span class="val">{{ form.phonenumber || '未绑定' }}</span>
+                  <el-button link type="primary" @click="editing = 'phonenumber'">
+                    {{ form.phonenumber ? '换绑' : '绑定' }}
+                  </el-button>
+                </template>
+              </span>
+            </div>
+            <div class="kv-row">
+              <span class="k">性别</span>
+              <span class="v">
+                <el-radio-group v-model="form.sex" size="small">
+                  <el-radio value="0">男</el-radio>
+                  <el-radio value="1">女</el-radio>
+                  <el-radio value="2">未知</el-radio>
+                </el-radio-group>
+              </span>
+            </div>
+            <div class="kv-row">
+              <span class="k">账号状态</span>
+              <span class="v">
+                <span class="badge" :class="isActive ? 'badge-success' : 'badge-neutral'">{{ statusText }}</span>
+              </span>
+            </div>
           </el-form>
 
-          <div class="form-actions">
-            <el-button :disabled="!dirty || saving" @click="resetForm">撤销更改</el-button>
-            <el-button type="primary" :disabled="!dirty" :loading="saving" @click="save">保存</el-button>
+          <div v-if="dirty" class="edit-tip">
+            有未保存的修改
+            <el-button link type="primary" @click="resetForm">撤销</el-button>
           </div>
         </section>
 
-        <!-- ③ 右：账号安全 + 我的权限 -->
-        <div class="side-col">
-          <section class="card card-pad">
-            <div class="card-title">账号安全</div>
-            <div class="safe-row">
-              <div>
-                <div class="safe-title">登录密码</div>
-                <div class="small muted">最近更新：{{ pwdUpdateDate }}</div>
-              </div>
-              <el-button @click="pwdVisible = true">
-                <ZkIcon name="key-round" :size="14" style="margin-right: 4px" />修改密码
-              </el-button>
-            </div>
-            <div class="safe-row">
-              <div>
-                <div class="safe-title">账号状态</div>
-                <div class="small muted">停用后该账号无法登录管理端，需管理员恢复</div>
-              </div>
-              <span class="badge" :class="isActive ? 'badge-success' : 'badge-neutral'">{{ statusText }}</span>
-            </div>
-            <div class="safe-row">
-              <div>
-                <div class="safe-title">最近登录 IP</div>
-                <div class="small muted">异常登录请联系系统管理员核查</div>
-              </div>
-              <span class="mono small">{{ profile?.loginIp || '—' }}</span>
-            </div>
-          </section>
-
-          <!-- 我的权限：按模块聚合，填满右栏、也让管理员看清自己能做什么 -->
-          <section class="card card-pad">
-            <div class="card-title">我的权限</div>
-            <div v-if="isSuperAdmin" class="perm-all">超级管理员 · 拥有系统全部功能权限</div>
-            <div v-else class="perm-chips">
-              <span v-for="d in permDomains" :key="d.label" class="perm-chip">
-                {{ d.label }}<b>{{ d.count }}</b>
-              </span>
-            </div>
-          </section>
-
-        </div>
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">身份信息</div>
+            <span class="badge" :class="isActive ? 'badge-success' : 'badge-neutral'">
+              {{ isActive ? '已启用' : '已停用' }}
+            </span>
+          </div>
+          <div class="kv-list">
+            <div class="kv-row"><span class="k">姓名</span><span class="v">{{ profile?.nickName || '—' }}</span></div>
+            <div class="kv-row"><span class="k">登录账号</span><span class="v mono">{{ userName }}</span></div>
+            <div class="kv-row"><span class="k">所属部门</span><span class="v">{{ deptName }}</span></div>
+            <div class="kv-row"><span class="k">岗位</span><span class="v">{{ postText }}</span></div>
+            <div class="kv-row"><span class="k">角色</span><span class="v">{{ roleText }}</span></div>
+            <div class="kv-row"><span class="k">创建时间</span><span class="v">{{ profile?.createTime || '—' }}</span></div>
+          </div>
+        </section>
       </div>
-    </template>
+
+      <!-- 右：账号安全 + 登录设备 + 我的权限 -->
+      <div class="side-col">
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">账号安全</div>
+            <el-button size="small" @click="pwdVisible = true">
+              <ZkIcon name="key-round" :size="13" style="margin-right: 4px" />修改密码
+            </el-button>
+          </div>
+          <div class="card-sub">修改密码后需使用新密码重新登录</div>
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="k">登录密码</span><span class="v">最近更新 {{ pwdUpdateDate }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="k">最近登录 IP</span><span class="v mono">{{ profile?.loginIp || '—' }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="k">最后登录</span><span class="v">{{ profile?.loginDate || '—' }}</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">登录设备</div>
+            <el-button size="small" text :loading="sessionsLoading" @click="loadSessions">刷新</el-button>
+          </div>
+          <div class="card-sub">发现陌生设备可立即下线，下线后对方需重新登录</div>
+
+          <div v-loading="sessionsLoading" class="dev-list">
+            <div v-for="s in visibleSessions" :key="s.tokenId" class="dev-row">
+              <span class="dev-ico"><ZkIcon name="monitor" :size="16" /></span>
+              <div class="dev-main">
+                <div class="dev-name">
+                  {{ deviceTitle(s) }}
+                  <span v-if="s.current" class="badge badge-success">当前设备</span>
+                </div>
+                <div class="dev-meta">
+                  <span>{{ osText(s) }}</span>
+                  <span class="dot">·</span>
+                  <span class="mono">{{ s.ipaddr || '—' }}</span>
+                  <span class="dot">·</span>
+                  <span>{{ fmtTime(s.loginTime) }}</span>
+                </div>
+              </div>
+              <el-button v-if="!s.current" size="small" @click="logoutDevice(s)">下线</el-button>
+            </div>
+            <div v-if="!sessions.length && !sessionsLoading" class="empty-tip">暂无登录设备记录</div>
+          </div>
+
+          <div v-if="sessions.length > 2" class="dev-all" @click="showAllDevices = !showAllDevices">
+            {{ showAllDevices ? '收起' : `查看全部 ${sessions.length} 台设备` }}
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><div class="card-title">我的权限</div></div>
+          <div v-if="isSuperAdmin" class="perm-all">超级管理员 · 拥有系统全部功能权限</div>
+          <div v-else class="perm-chips">
+            <span v-for="d in permDomains" :key="d.label" class="perm-chip">
+              {{ d.label }}<b>{{ d.count }}</b>
+            </span>
+          </div>
+        </section>
+      </div>
+    </div>
 
     <ChangePasswordDialog v-model="pwdVisible" />
   </div>
 </template>
 
 <style scoped>
+/* 个人信息页（管理端） —— 版式对标学生端 /student/profile：
+   左主区「个人资料 + 身份信息」，右栏「账号安全 + 登录设备 + 我的权限」。
+   行式 key-value（标签左、值右对齐 + 细分隔线），不用 el-descriptions —— 那套默认
+   给标签加底色，和截图的白底细线差得远。 */
 .profile-page {
-  max-width: 1280px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
-
-/* ---------- 身份条 ---------- */
-.hero {
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.page-head h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink-900, #111827);
+}
+.page-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-400, #9aa3b2);
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1280px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}
+.main-col,
+.side-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.card {
+  background: #fff;
+  border: 1px solid var(--line-100, #eef0f4);
+  border-radius: 14px;
+  padding: 18px 20px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+.card-head {
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 20px 24px;
-  border-radius: var(--r-xl, 16px);
-  background: linear-gradient(120deg, var(--brand-700, #0f766e), var(--brand-500, #14b8a6) 62%, var(--brand-400, #46d6ca));
-  color: #fff;
-  box-shadow: var(--sh-2, 0 8px 24px -8px rgba(15, 23, 42, 0.18));
-  margin-bottom: 18px;
+  justify-content: space-between;
+  gap: 12px;
 }
-.hero-avatar {
+.card-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink-900, #111827);
+}
+.card-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--ink-400, #9aa3b2);
+  line-height: 1.6;
+}
+
+/* ---------- 头像 + 姓名条 ---------- */
+.id-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 0 4px;
+}
+.id-avatar {
   position: relative;
-  width: 64px;
-  height: 64px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.7);
-  background: rgba(255, 255, 255, 0.18);
   overflow: hidden;
   flex: none;
+  background: var(--brand-50, #eef2ff);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
 }
-.hero-avatar img {
+.id-avatar img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  display: block;
 }
-.hero-initial {
-  font-size: 24px;
+.id-initial {
+  font-size: 22px;
   font-weight: 700;
+  color: var(--brand-600, #4f46e5);
 }
-.hero-mask {
+.id-mask {
   position: absolute;
-  inset: 0;
+  inset: auto 0 0 0;
+  background: rgba(17, 24, 39, 0.62);
+  color: #fff;
+  font-size: 10.5px;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  font-size: 11px;
-  background: rgba(15, 23, 42, 0.55);
+  gap: 3px;
+  padding: 3px 0;
   opacity: 0;
   transition: opacity 0.15s;
 }
-.hero-avatar:hover .hero-mask,
-.hero-avatar:focus-visible .hero-mask,
-.hero-avatar.uploading .hero-mask {
+.id-avatar:hover .id-mask {
   opacity: 1;
 }
-.hero-main {
-  min-width: 0;
+.id-main {
   flex: 1;
-}
-.hero-name {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 20px;
-  font-weight: 800;
-  letter-spacing: 0.5px;
-}
-.hero-badge {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 2px 9px;
-  border-radius: var(--r-full, 999px);
-  background: rgba(255, 255, 255, 0.2);
-}
-.hero-sub {
-  margin-top: 6px;
-  font-size: 13px;
-  opacity: 0.92;
-}
-.hero-tip {
-  margin-top: 6px;
-  font-size: 12px;
-  opacity: 0.75;
-}
-.hero-side {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  text-align: right;
-  min-width: 180px;
-}
-.hero-side-item {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.hero-side-item .k {
-  opacity: 0.8;
-}
-.hero-side-item .v {
-  font-weight: 600;
-}
-
-/* ---------- 双栏 ---------- */
-.grid-two {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
-}
-@media (max-width: 1100px) {
-  .grid-two {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.side-col {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.sec-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--ink-900);
-}
-
-/* 与 ProfileDetail 的 kv 网格同一套视觉，别再长成第二种「标签+值」 */
-.kv-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
-  gap: 8px 20px;
-}
-.kv {
-  display: flex;
-  gap: 10px;
-  font-size: 13px;
-}
-.kv .k {
-  width: 62px;
-  flex: none;
-  color: var(--ink-400);
-}
-.kv .v {
-  color: var(--ink-900);
   min-width: 0;
-  word-break: break-all;
 }
-
-.form-actions {
+.id-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-900, #111827);
+}
+.id-sub {
   display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding-top: 4px;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+  font-size: 12.5px;
+  color: var(--ink-500, #6b7280);
+}
+.dot {
+  color: var(--ink-300, #cbd5e1);
+}
+.badge-brand {
+  background: #eef2ff;
+  color: #4f46e5;
 }
 
-/* ---------- 账号安全 ---------- */
-.safe-row {
+/* ---------- 行式 key-value ---------- */
+.kv-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+}
+.kv-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px dashed var(--border);
+  gap: 16px;
+  min-height: 46px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line-100, #f1f3f7);
 }
-.safe-row:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
+.kv-row:first-child {
+  border-top: 0;
 }
-.safe-row:first-of-type {
-  padding-top: 0;
-}
-.safe-title {
+.kv-row .k {
+  flex: none;
   font-size: 13px;
-  font-weight: 700;
-  color: var(--ink-900);
+  color: var(--ink-400, #8b93a3);
+}
+.kv-row .v {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink-900, #1f2937);
+  text-align: right;
+}
+.kv-row .v .val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kv-row .v :deep(.el-input) {
+  width: 210px;
+}
+.edit-tip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: #b45309;
+}
+
+/* ---------- 登录设备 ---------- */
+.dev-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+.dev-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line-100, #f1f3f7);
+}
+.dev-row:first-child {
+  border-top: 0;
+}
+.dev-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #f4f6fa;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-500, #6b7280);
+  flex: none;
+}
+.dev-main {
+  flex: 1;
+  min-width: 0;
+}
+.dev-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-800, #262c3a);
+}
+.dev-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--ink-400, #9aa3b2);
+  flex-wrap: wrap;
+}
+.dev-all {
+  margin-top: 8px;
+  padding: 6px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--brand-600, #4f46e5);
+  cursor: pointer;
+}
+.dev-all:hover {
+  text-decoration: underline;
+}
+.empty-tip {
+  padding: 14px 0;
+  font-size: 12.5px;
+  color: var(--ink-400, #9aa3b2);
 }
 
 /* ---------- 我的权限 ---------- */
 .perm-all {
-  padding: 8px 12px;
-  border-radius: var(--r-md, 8px);
-  background: var(--brand-50, #eef7f6);
-  color: var(--brand-700, #0f766e);
-  font-size: 13px;
-  font-weight: 600;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #eef2ff;
+  color: #4f46e5;
+  font-size: 12.5px;
 }
 .perm-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 10px;
 }
 .perm-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-full, 999px);
-  background: var(--ink-50, #f6f8fa);
-  font-size: 12.5px;
-  color: var(--ink-700);
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #f4f6fa;
+  font-size: 12px;
+  color: var(--ink-600, #4b5563);
 }
 .perm-chip b {
+  color: var(--brand-600, #4f46e5);
   font-weight: 700;
-  color: var(--brand-700, #0f766e);
 }
 </style>
