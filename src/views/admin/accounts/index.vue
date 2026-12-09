@@ -46,14 +46,15 @@ const ROLE_BADGE: Record<string, string> = {
   common: 'badge-neutral'
 };
 /** 筛选器用的角色词典（口径取自演示库实际存在的 roleKey）。
- *  ★ common（普通用户）留在筛选器与徽标映射里，存量 common 账号要能筛出来、要显示得对；
- *    但它已从「新增/编辑表单」的候选里下架，见 roleOptionsForForm（编号 24）。 */
+ *  ★ 2026-12-09 业主口径：去掉「普通用户（common）」。
+ *    现网 `sys_user_role` 里 role_id=2 的绑定数为 **0**，没有一个人是这个角色；
+ *    留在下拉里只会让人以为系统里有一类「普通用户」账号（那是若依 demo 的通用角色）。
+ *    数据侧不动（role 2 仍在表里），只是不再作为筛选项暴露。 */
 const ROLE_OPTIONS = [
   { value: '', label: '全部角色' },
   { value: 'admin', label: '管理员' },
   { value: 'teacher', label: '教师' },
-  { value: 'student', label: '学生' },
-  { value: 'common', label: '普通用户' }
+  { value: 'student', label: '学生' }
 ];
 
 /** 状态下拉选项（若依字典 sys_normal_disable：'0'=启用、'1'=停用；与列表徽标同一口径） */
@@ -106,7 +107,16 @@ async function loadDeptOptions() {
     const inSchool = res.list.filter(
       d => String(d.deptId) === root || (d.ancestors ?? '').split(',').map(s => s.trim()).includes(root)
     );
-    deptOptions.value = inSchool
+    // ★ 2026-12-09：剔除两级噪声
+    //   ① 学校根节点（「贵州大学」本身不是院系，选它等于不筛，留在下拉里只是重复维度）
+    //   ② 教研室（现网 226/227/228 挂在学院下面，选「计算机软件教研室」其实是拿零散名单当院系）
+    //   兜底：过滤后为空说明这棵树还没建学院，退回用全部节点，避免下拉直接空掉。
+    const isTeachingOffice = (name?: string) => /教研室|教研组/.test(name || '');
+    const colleges = inSchool.filter(
+      d => String(d.deptId) !== root && !isTeachingOffice(d.deptName)
+    );
+    const picked = colleges.length ? colleges : inSchool;
+    deptOptions.value = picked
       .map(d => ({ id: String(d.deptId), name: d.deptName }))
       .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
     deptLoadFailed.value = !res.ok || deptOptions.value.length === 0;

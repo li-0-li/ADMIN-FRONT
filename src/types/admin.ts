@@ -35,6 +35,13 @@ export interface AdminUserVo {
    */
   className?: string | null;
   majorId?: string | null;
+  /**
+   * 专业名（`clazz.major_name`，后端 2026-12-09 起随列表下发）。
+   * `majorId` 现网大量为空（导入只写了班级），而专业名一定有 ⇒ 展示专业用它。
+   */
+  majorName?: string | null;
+  /** 年级（`clazz.grade_year`，如 2023），用于核对学号年级与班级年级是否一致 */
+  gradeYear?: number | null;
   userNo: string;
   bizStatus: string;
   mustChangePwd: boolean;

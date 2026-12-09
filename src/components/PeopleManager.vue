@@ -34,12 +34,14 @@ const listError = ref('');
 /* 卡片高度已固定（见样式 .g6-wrap），每页行数必须跟着算，否则固定行数只占一半、左卡下面吊一大截空白。
    可用高度 = 卡片高度 - 内边距 24 - 工具条 44（34 高输入框 + 10 下间距）
               - 筛选行 44（34 高下拉 + 10 下间距） - 分页器预留 40；行高 38。
+   ★ 2026-12-09：学生页筛选变成两行（院系+班级），比教师页多 44。
    上下界 6~24：太小翻页太碎，太大一屏塞不下。 */
 const WRAP_MAX_H = 620;
 const ROW_H = 38;
 function calcPageSize() {
   const avail = Math.min(Math.max(window.innerHeight - 154, 420), WRAP_MAX_H);
-  const body = avail - 24 - 44 - 44 - 40;
+  const filtersH = props.mode === 'student' ? 88 : 44;
+  const body = avail - 24 - 44 - filtersH - 40;
   return Math.max(6, Math.min(24, Math.floor(body / ROW_H)));
 }
 
@@ -47,23 +49,26 @@ const query = reactive({
   page: 1,
   pageSize: calcPageSize(),
   keyword: '',
-  /** 筛选维度：教师 = 院系（deptId），学生 = 班级（clazzId）。两页取值不同，
-   *  但控件只有一个下拉、一种布局，观感一致、逻辑各管各的。 */
-  dim: '',
+  /** 院系筛选（deptId → sys_user.dept_id）：两页都有 */
+  dept: '',
+  /** 班级筛选（clazzId → biz_user_ext.clazz_id）：仅学生页，在院系之下再收一层 */
+  clazz: '',
   status: ''
 });
 
-/* ---------------- 筛选候选（教师=院系 / 学生=班级） ----------------
+/* ---------------- 筛选候选（院系 / 班级） ----------------
  * 后端 UserQueryBo 认 deptId / clazzId / status（金丝雀实测：clazzId=-1 返回 0 条）。
  * 但 10-26 那批老包的 UserQueryBo 连 clazzId 都没有 ⇒ 参数被静默忽略：人选了「计科2026-1班」，
  * 列表纹丝不动，还以为看到的就是那个班的人。所以进页先用 clazzId=-1 探一次，
  * 不认就整块不渲染，不留「选了却不筛」的下拉。 */
 const dimSupported = ref<boolean | null>(null);
-const dimOptions = ref<{ id: string; name: string }[]>([]);
+const deptOptions = ref<{ id: string; name: string }[]>([]);
+const clazzOptions = ref<{ id: string; name: string; deptId: string }[]>([]);
 const dimLoadFailed = ref(false);
 
 async function probeDimSupport() {
   try {
+    // 院系筛选两页都用 deptId；同时传一个不可能存在的班级做旧包探测（学生页才会真传 clazzId）
     const res = await listUsers({ page: 1, pageSize: 1, roleKey: roleKey.value, clazzId: '-1' });
     dimSupported.value = (res?.total ?? 0) === 0;
   } catch {
@@ -71,31 +76,40 @@ async function probeDimSupport() {
   }
 }
 
-/** 院系候选 = 若依原生院系树里「本校根子树」的节点（与账号管理页同一口径） */
+/** 院系候选 = 若依原生院系树里「本校根子树」的节点（与账号管理页同一口径）。
+ *  ★ 2026-12-09：剔除两类噪声 ——
+ *    ① 学校根节点：「贵州大学」不是院系，选它等于不筛；
+ *    ② 教研室：教务的「院系」是学院层，教研室（现网 226/227/228）挂在学院下面，
+ *       混进下拉后选「计算机软件教研室」其实是拿一个零散名单当院系，是个假维度。
+ *    兜底：过滤后为空（树里还没建学院）就退回全部节点，别让下拉空掉。 */
 const ROOT_DEPT_ID = '200';
+const isTeachingOffice = (name: string) => /教研室|教研组/.test(name || '');
 function deptOptionsOf(list: DeptNodeVo[]) {
   const self = list.find((d) => String(d.deptId) === ROOT_DEPT_ID);
   const chain = (self?.ancestors ?? '').split(',').map((s) => s.trim()).filter((s) => s && s !== '0');
   const rootId = chain.length ? chain[0] : ROOT_DEPT_ID;
-  return list
-    .filter((d) => String(d.deptId) === rootId || (d.ancestors ?? '').split(',').map((s) => s.trim()).includes(rootId))
+  const inSchool = list.filter(
+    (d) => String(d.deptId) === rootId || (d.ancestors ?? '').split(',').map((s) => s.trim()).includes(rootId)
+  );
+  const colleges = inSchool.filter((d) => String(d.deptId) !== rootId && !isTeachingOffice(d.deptName || ''));
+  return (colleges.length ? colleges : inSchool)
     .map((d) => ({ id: String(d.deptId), name: d.deptName }))
     .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
 }
 
 async function loadDimOptions() {
   try {
-    if (isTeacher.value) {
-      const res = await listDeptTree();
-      dimOptions.value = res.ok ? deptOptionsOf(res.list) : [];
-    } else {
-      const res = await listClasses({ page: 1, pageSize: 500 });
-      dimOptions.value = (res.list ?? []).map((c) => ({
+    const res = await listDeptTree();
+    deptOptions.value = res.ok ? deptOptionsOf(res.list) : [];
+    if (!isTeacher.value) {
+      const cls = await listClasses({ page: 1, pageSize: 500 });
+      clazzOptions.value = (cls.list ?? []).map((c) => ({
         id: String(c.clazzId ?? ''),
-        name: c.clazzName || c.clazzCode || String(c.clazzId ?? '')
+        name: c.clazzName || c.clazzCode || String(c.clazzId ?? ''),
+        deptId: c.deptId ? String(c.deptId) : ''
       }));
     }
-    dimLoadFailed.value = dimOptions.value.length === 0;
+    dimLoadFailed.value = deptOptions.value.length === 0;
   } catch {
     dimLoadFailed.value = true;
   }
@@ -111,8 +125,9 @@ async function fetchList(keepSelection = true) {
       keyword: query.keyword.trim() || undefined,
       roleKey: roleKey.value,
       status: query.status || undefined,
-      // 维度筛选两页各走各的字段：教师按院系、学生按班级
-      ...(isTeacher.value ? { deptId: query.dim || undefined } : { clazzId: query.dim || undefined })
+      // 院系两页都走 deptId（sys_user.dept_id）；班级只在学生页传，收窄到具体班级
+      deptId: query.dept || undefined,
+      ...(isTeacher.value ? {} : { clazzId: query.clazz || undefined })
     });
     rows.value = res?.list ?? [];
     total.value = res?.total ?? 0;
@@ -137,7 +152,20 @@ function onSearch() {
 }
 
 /** 有没有任一筛选条件：决定空态说「没有符合条件」还是「还没有账号」 */
-const hasFilter = computed(() => !!query.keyword.trim() || !!query.dim || !!query.status);
+const hasFilter = computed(() => !!query.keyword.trim() || !!query.dept || !!query.clazz || !!query.status);
+
+/** 班级候选按院系联动：选了学院就只列该学院的班，避免「计算机学院 + 软件2301」这种自相矛盾的组合。
+ *  院系为空时列全部。 */
+const clazzOptionsFiltered = computed(() => {
+  if (!query.dept) return clazzOptions.value;
+  return clazzOptions.value.filter((c) => !c.deptId || String(c.deptId) === query.dept);
+});
+
+/** 切院系：原来选的班级若不在新院系里就清掉，否则会筛出 0 条且看不出原因 */
+function onDeptChange() {
+  if (query.clazz && !clazzOptionsFiltered.value.some((c) => c.id === query.clazz)) query.clazz = '';
+  onSearch();
+}
 
 /* ---------------- 详情 ---------------- */
 const selectedUserId = ref('');
@@ -260,23 +288,23 @@ onBeforeUnmount(() => {
         </el-button>
       </div>
 
-      <!-- 筛选：两页的**维度不同**（教师按院系归属、学生按班级归属），但控件与布局完全一致。
-           状态两页都有。维度下拉带能力闸门：后端不认 clazzId 时（老包）整块不渲染，
+      <!-- 筛选：院系两页都有（教师按院系归属、学生也按院系），学生页多一个班级收窄。
+           状态两页都有。维度下拉带能力闸门：后端不认 deptId/clazzId 时（老包）整块不渲染，
            不给「选了却不筛」的假下拉。 -->
-      <div class="list-filters" :class="{ 'one-col': dimSupported === false }">
+      <div class="list-filters" :class="{ 'one-col': dimSupported === false, 'with-clazz': !isTeacher && dimSupported !== false }">
         <el-select
           v-if="dimSupported !== false"
-          v-model="query.dim"
-          class="ft-dim"
-          :placeholder="isTeacher ? '全部院系' : '全部班级'"
+          v-model="query.dept"
+          class="ft-dept"
+          placeholder="全部院系"
           :disabled="dimLoadFailed"
           filterable
           clearable
-          @change="onSearch"
+          @change="onDeptChange"
         >
-          <el-option v-for="o in dimOptions" :key="o.id" :label="o.name" :value="o.id" />
+          <el-option v-for="o in deptOptions" :key="o.id" :label="o.name" :value="o.id" />
           <template v-if="dimLoadFailed" #footer>
-            <div class="ft-tip">{{ isTeacher ? '院系' : '班级' }}候选取不到，可先用搜索定位</div>
+            <div class="ft-tip">院系候选取不到，可先用搜索定位</div>
           </template>
         </el-select>
         <el-select
@@ -288,6 +316,18 @@ onBeforeUnmount(() => {
         >
           <el-option label="正常" value="0" />
           <el-option label="停用" value="1" />
+        </el-select>
+        <!-- 学生页第二行：按班级再收一层（院系为空时列全部班级） -->
+        <el-select
+          v-if="!isTeacher && dimSupported !== false"
+          v-model="query.clazz"
+          class="ft-clazz"
+          placeholder="全部班级"
+          clearable
+          filterable
+          @change="onSearch"
+        >
+          <el-option v-for="o in clazzOptionsFiltered" :key="o.id" :label="o.name" :value="o.id" />
         </el-select>
       </div>
 
@@ -339,6 +379,7 @@ onBeforeUnmount(() => {
         :loading="detailLoading"
         :can-edit="canEditUser"
         :dept-name="selectedRow?.deptName"
+        :major-name="selectedRow?.majorName"
         @saved="onSaved"
         @edit="openEdit"
       />
@@ -413,17 +454,21 @@ onBeforeUnmount(() => {
   padding: 0;
   flex: none;
 }
-/* 筛选行：与搜索框同规格（34 高、13px 字），一个维度下拉 + 一个状态下拉；
-   后端不认维度筛选时退化成一列（状态占满）。 */
+/* 筛选行：与搜索框同规格（34 高、13px 字），院系 + 状态一行；
+   学生页再加一行班级（跨两列）。后端不认维度筛选时退化成一列（状态占满）。 */
 .list-filters {
   display: grid;
-  /* 108px 是「全部状态」+ 箭头不被截断的最小宽度（92 会截成「全部…」），其余给维度下拉 */
+  /* 108px 是「全部状态」+ 箭头不被截断的最小宽度（92 会截成「全部…」），其余给院系下拉 */
   grid-template-columns: 1fr 108px;
   gap: 8px;
   margin-bottom: 10px;
 }
 .list-filters.one-col {
   grid-template-columns: 1fr;
+}
+/* 学生页第二行：班级占满整行 */
+.list-filters.with-clazz .ft-clazz {
+  grid-column: 1 / -1;
 }
 .list-filters :deep(.el-select__wrapper) {
   min-height: 34px;

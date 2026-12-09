@@ -58,6 +58,55 @@ const statusText = computed(() => {
 const isActive = computed(() => String(profile.value?.status ?? '0') === '0');
 const avatarUrl = computed(() => profile.value?.avatar || userStore.avatar || '');
 const initial = computed(() => (profile.value?.nickName || userStore.nickName || '管').slice(0, 1));
+
+/* ---------------- 右栏「我的权限」 ----------------
+ * 右栏此前只有一张「账号安全」（约 240px），而左栏有只读身份 + 4 个表单，
+ * 结果右栏下半屏是一大片空卡片 —— 不是布局 bug，是内容不够撑。
+ * 这里补一块真实数据：把 /getInfo 下发的权限码按模块聚合成「在哪块有操作权」，
+ * 既填满右栏，也让管理员一眼看清自己这个账号能做什么。
+ * 权限码形如 `admin:courses:add`，取第二段作为模块；无法映射的原样显示。 */
+const PERM_DOMAIN: Record<string, string> = {
+  courses: '课程',
+  offerings: '教学班',
+  certifications: '认证',
+  syllabus: '教学大纲',
+  progress: '学习进度',
+  questions: '题库',
+  schedules: '排课',
+  periods: '节次',
+  capabilities: '授课资格',
+  users: '账号',
+  profiles: '师生资料',
+  basicdata: '基础数据',
+  grades: '成绩',
+  patrol: '课堂巡查',
+  sessions: '课堂',
+  analytics: '学情',
+  config: '系统配置',
+  sensitive: '敏感词',
+  roles: '角色',
+  permissions: '权限',
+  logs: '操作日志',
+  monitor: '系统监控'
+};
+/** 超管 / 权限未下发：都按「全部功能」呈现，避免显示成一片空白 */
+const isSuperAdmin = computed(() => {
+  const ps = userStore.permissions ?? [];
+  return ps.length === 0 || ps.includes('*:*:*');
+});
+const permDomains = computed(() => {
+  const m = new Map<string, number>();
+  for (const p of userStore.permissions ?? []) {
+    if (!p || p === '*:*:*') continue;
+    const seg = p.split(':');
+    const mod = seg.length > 1 ? seg[1] : seg[0];
+    const label = PERM_DOMAIN[mod] ?? mod;
+    m.set(label, (m.get(label) ?? 0) + 1);
+  }
+  return [...m.entries()]
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count);
+});
 const pwdUpdateDate = computed(() => profile.value?.pwdUpdateDate || '—');
 
 /** 有没有改动：没改就禁用保存，避免「点保存转一圈回来说保存成功其实什么都没变」 */
@@ -278,7 +327,7 @@ onMounted(load);
           </div>
         </section>
 
-        <!-- ③ 右：账号安全 + 本页口径说明 -->
+        <!-- ③ 右：账号安全 + 我的权限 -->
         <div class="side-col">
           <section class="card card-pad">
             <div class="card-title">账号安全</div>
@@ -304,6 +353,17 @@ onMounted(load);
                 <div class="small muted">异常登录请联系系统管理员核查</div>
               </div>
               <span class="mono small">{{ profile?.loginIp || '—' }}</span>
+            </div>
+          </section>
+
+          <!-- 我的权限：按模块聚合，填满右栏、也让管理员看清自己能做什么 -->
+          <section class="card card-pad">
+            <div class="card-title">我的权限</div>
+            <div v-if="isSuperAdmin" class="perm-all">超级管理员 · 拥有系统全部功能权限</div>
+            <div v-else class="perm-chips">
+              <span v-for="d in permDomains" :key="d.label" class="perm-chip">
+                {{ d.label }}<b>{{ d.count }}</b>
+              </span>
             </div>
           </section>
 
@@ -503,5 +563,35 @@ onMounted(load);
   font-size: 13px;
   font-weight: 700;
   color: var(--ink-900);
+}
+
+/* ---------- 我的权限 ---------- */
+.perm-all {
+  padding: 8px 12px;
+  border-radius: var(--r-md, 8px);
+  background: var(--brand-50, #eef7f6);
+  color: var(--brand-700, #0f766e);
+  font-size: 13px;
+  font-weight: 600;
+}
+.perm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.perm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-full, 999px);
+  background: var(--ink-50, #f6f8fa);
+  font-size: 12.5px;
+  color: var(--ink-700);
+}
+.perm-chip b {
+  font-weight: 700;
+  color: var(--brand-700, #0f766e);
 }
 </style>

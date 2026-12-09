@@ -33,6 +33,11 @@ const props = defineProps<{
    * 否则「编辑里能改学院、详情里却看不到学院」会让人以为没保存上。
    */
   deptName?: string | null;
+  /**
+   * 专业名（`clazz.major_name`）。学生详情接口也不带，同样由父组件用列表行补。
+   * 学生只显示「学院 / 专业 / 班级」三件套，缺了专业就只剩班级号，看不出读的什么专业。
+   */
+  majorName?: string | null;
 }>();
 const emit = defineEmits<{ (e: 'saved'): void; (e: 'edit'): void }>();
 
@@ -63,7 +68,14 @@ interface CourseRow {
   /** 学生选课时间（后端 `enrollTime` 是完整时间戳，表格里只取日期） */
   enrollTime?: string;
 }
-const COURSE_STATUS: Record<string, string> = { enrolled: '已选课', dropped: '已退课', completed: '已完成' };
+/* 后端真实取值是 enrolled / withdrawn（实测 course_enrollment.status），
+   原来只映射了 dropped，导致退课行把英文原文直接打在界面上。 */
+const COURSE_STATUS: Record<string, string> = {
+  enrolled: '已选课',
+  withdrawn: '已退课',
+  dropped: '已退课',
+  completed: '已完成'
+};
 const courseRows = computed<CourseRow[]>(() => {
   if (isTeacher.value) {
     return (tProfile.value?.taughtCourses ?? []).map((c: TeacherTaughtCourse, i) => ({
@@ -158,6 +170,7 @@ watch(() => props.userId, () => { termFilter.value = ''; });
           <div v-if="isTeacher" class="kv"><span class="k">院系</span><span class="v">{{ tProfile?.deptName || '—' }}</span></div>
           <div v-if="isTeacher" class="kv"><span class="k">职称</span><span class="v">{{ tProfile?.jobTitle || '—' }}</span></div>
           <div v-if="!isTeacher" class="kv"><span class="k">学院</span><span class="v">{{ props.deptName || '未入学院' }}</span></div>
+          <div v-if="!isTeacher" class="kv"><span class="k">专业</span><span class="v">{{ props.majorName || '未绑定专业' }}</span></div>
           <div v-if="!isTeacher" class="kv"><span class="k">班级</span><span class="v">{{ sProfile?.className || '未绑定班级' }}</span></div>
           <div class="kv"><span class="k">状态</span><span class="v">{{ statusText(profile.status) }}</span></div>
         </div>
