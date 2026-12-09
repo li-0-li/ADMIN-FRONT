@@ -22,7 +22,9 @@ import EditCourseDialog from './EditCourseDialog.vue';
  * 课程代码/教师/学期/人数四列从行上移除（开课明细在详情抽屉的「开课记录」区块，
  * 数据源 GET /courses/{id} 的 offerings[]）；新增课程编号/开课数两列。
  * 新建课程走两步向导（CreateCourseDialog：① 基础课程 → ② 开课）。
- * 状态词表：active 启用 / disabled 已停用 / certifying 认证中 / archived 已归档。
+ * 状态词表：active 启用 / disabled 已停用 / certifying 认证中 / archived 已结课（学期结束自动归档）。
+ * ★ 2026-12-09 起：列表默认不再返回 archived（后端 SQL 已排除），要查历史课选「已结课」筛选；
+ *   已结课课程只读，编辑/改状态/排课一律被后端以 40906 拒绝。
  * ★ 2026-11-13 实测纠正一条旧注释：原写「creating/certifying 是审核状态、不再出现在本页」，
  *   但库里 `select status,count(*) from course` 实测 active 15 / **certifying 10** / archived 1
  *   ⇒ 这些行**真的会出现在列表里**（列表默认不按 status 过滤）。前端只映射了两个值，
@@ -536,12 +538,14 @@ const termOptionsReady = computed(() => terms.value.length > 0);
  *   不是以"T-01 只写两值"的设计意图为准 —— 设计意图只约束**新增**的写入，
  *   历史行和被驳回的行仍是 certifying（驳回会把 active 回退成 certifying，见本文 §reject）。
  *   `disabled` 保留：管理端「停用」动作写的就是它。
+ * ★ 2026-12-09：`archived` 由「学期结束」的定时任务自动写入，界面统一叫**已结课**（不再叫已归档）——
+ *   动作是归档，状态是结课；已结课的课程只读，且默认不出现在列表里（选「已结课」筛选才看得到）。
  */
 const STATUS_LABEL: Record<string, string> = {
   active: '启用',
   disabled: '已停用',
   certifying: '认证中',
-  archived: '已归档',
+  archived: '已结课',
   creating: '草稿'
 };
 const STATUS_BADGE: Record<string, string> = {
@@ -1413,11 +1417,13 @@ onMounted(async () => {
       </el-select>
       <!-- 状态筛选（T-01）：不再固定 active，默认全部。
            ★ 2026-11-18：认证审核已取消，「认证中」这个选项没有意义（业主口径），去掉；
-             库里的历史 certifying 行仍会在状态列如实显示「认证中」，但不再作为筛选项。 -->
+             库里的历史 certifying 行仍会在状态列如实显示「认证中」，但不再作为筛选项。
+           ★ 2026-12-09：archived 由学期结束自动写入，文案改「已结课」；
+             默认列表已排除已结课课程，要查历史课必须显式选这一项。 -->
       <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 120px" @change="onSearch">
         <el-option label="启用" value="active" />
         <el-option label="已停用" value="disabled" />
-        <el-option label="已归档" value="archived" />
+        <el-option label="已结课" value="archived" />
       </el-select>
       <!-- 配置情况筛选（2026-11-18 业主：取代原来的「是否认证」）：判据与「配置」列同源，
            有开课记录且不缺教师/节奏/必修班级才算已配置；同样只能本地筛 -->

@@ -121,7 +121,7 @@ function statValue(key: string) {
 const STATUS_TEXT: Record<string, { label: string; cls: string }> = {
   active: { label: '进行中', cls: 'badge-info' },
   certifying: { label: '认证中', cls: 'badge-warning' },
-  archived: { label: '已归档', cls: 'badge-neutral' },
+  archived: { label: '已结课', cls: 'badge-neutral' },
   pending: { label: '待发布', cls: 'badge-neutral' },
   closed: { label: '已结课', cls: 'badge-neutral' },
   draft: { label: '草稿', cls: 'badge-neutral' }
