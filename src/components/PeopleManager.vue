@@ -343,13 +343,26 @@ onBeforeUnmount(() => {
           v-for="r in rows"
           :key="r.userId"
           class="list-row"
-          :class="{ active: String(r.userId) === selectedUserId }"
+          :class="{ active: String(r.userId) === selectedUserId, 'has-sub': !isTeacher }"
           @click="selectRow(r)"
         >
-          <span class="row-name">{{ r.nickName || r.username }}</span>
-          <!-- 昵称为空时上面显示的就是账号，这里不再重复一遍 -->
-          <span v-if="r.nickName && r.nickName !== r.username" class="row-acc mono">{{ r.username }}</span>
-          <span class="row-status" :class="{ off: String(r.status) === '1' }">{{ statusText(r.status) }}</span>
+          <div class="row-top">
+            <span class="row-name">{{ r.nickName || r.username }}</span>
+            <!-- 昵称为空时左边显示的就是账号，这里不再重复一遍 -->
+            <span v-if="isTeacher && r.nickName && r.nickName !== r.username" class="row-acc mono">{{
+              r.username
+            }}</span>
+            <!-- 学生行：学号放第一行（学号与年级不一致是真实出现过的数据问题，必须一眼可核） -->
+            <span v-else-if="!isTeacher" class="row-acc mono">{{ r.userNo || r.username }}</span>
+            <span class="row-status" :class="{ off: String(r.status) === '1' }">{{ statusText(r.status) }}</span>
+          </div>
+          <!-- 学生行第二行：班级 · 专业。原先前两版只在右侧详情里显示专业，
+               列表本身看不出读什么专业 —— 业主口径是「学生信息没有明确专业」。 -->
+          <div v-if="!isTeacher" class="row-sub">
+            <span class="row-clazz">{{ r.className || '未分班' }}</span>
+            <span v-if="r.majorName" class="row-major">· {{ r.majorName }}</span>
+            <span v-else class="row-major muted">· 未绑定专业</span>
+          </div>
         </div>
       </div>
 
@@ -490,13 +503,51 @@ onBeforeUnmount(() => {
    右详情栏底部那片用不上的空白也就一起收掉了。 */
 .list-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
   height: 38px;
   padding: 0 10px;
   border-radius: var(--r-md, 8px);
   cursor: pointer;
   transition: background 0.12s;
+}
+/* 学生行多一行「班级 · 专业」，行高加 10px。列表容器高度固定，内部滚动不受影响 */
+.list-row.has-sub {
+  height: 48px;
+}
+.row-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.row-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--ink-400, #9aa3b2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row-clazz {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row-major {
+  min-width: 0;
+  color: var(--ink-500, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row-major.muted {
+  color: var(--ink-300, #cbd5e1);
 }
 .list-row:hover {
   background: var(--ink-50, #f8fafc);
