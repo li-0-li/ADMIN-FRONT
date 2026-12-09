@@ -346,6 +346,24 @@ watch(filterPanelOpen, (open) => {
   if (open) document.addEventListener('click', onDocClick, true);
 });
 
+/**
+ * 快速建档入口（ZH-0025，2026-12-09）。
+ * 「学生管理 / 教师管理」页是只读的（后端只有 profile GET），建档能力在本页；
+ * 那两页的「新增 / 批量导入」按钮会带 `?roleKey=student&open=create|import` 跳过来，
+ * 这里直接把弹窗打开并预置角色，省掉"进来还要再找一次按钮"。
+ */
+function applyQuickAction() {
+  const open = route.query.open;
+  if (typeof open !== 'string') return;
+  if (open === 'create') {
+    openCreate();
+    const rk = typeof route.query.roleKey === 'string' ? route.query.roleKey : '';
+    if (rk === 'teacher' || rk === 'student') form.role = rk;
+  } else if (open === 'import') {
+    openImport();
+  }
+}
+
 onMounted(() => {
   // 角色成员反查入口：/admin/accounts?roleKey=teacher（来自角色管理页成员数点击）
   const v = route.query.roleKey;
@@ -353,6 +371,7 @@ onMounted(() => {
   fetchList();
   loadDeptOptions();
   probeAdvFilters();
+  applyQuickAction();
 });
 
 /** 已挂载期间入口参数变化（如角色页再点另一角色）→ 同步筛选 */

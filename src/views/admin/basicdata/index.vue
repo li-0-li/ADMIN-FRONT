@@ -28,6 +28,7 @@ import {
   updateTerm
 } from '@/api/admin/basicdata';
 import { listDeptTree, listUsers, type DeptNodeVo } from '@/api/admin/users';
+import { DEFAULT_DEPT_ID, pickCollegeDepts, schoolRootId } from '@/api/admin/deptScope';
 import type { BasicDataQuery } from '@/types/admin';
 import { useUserStore } from '@/store/user';
 
@@ -86,7 +87,7 @@ const DEPT_STATUS_OPTIONS = [
  * school 保持服务端分页（用户明确不加筛选）；teacher/student 账号量级小（实测 12 条）也并入本地。 */
 const FILTER_TABS: TabKey[] = ['dept', 'major', 'clazz', 'term', 'room', 'teacher', 'student'];
 
-type FilterDef = { prop: string; label: string; optionsKey?: 'majors' | 'schools' | 'depts' | 'clazzes'; options?: { value: string; label: string }[] };
+type FilterDef = { prop: string; label: string; optionsKey?: 'majors' | 'schools' | 'depts' | 'collegeDepts' | 'clazzes'; options?: { value: string; label: string }[] };
 const FILTER_FIELDS: Partial<Record<TabKey, FilterDef[]>> = {
   dept: [
     { prop: 'schoolId', label: '学校', optionsKey: 'schools' },
@@ -95,13 +96,13 @@ const FILTER_FIELDS: Partial<Record<TabKey, FilterDef[]>> = {
   major: [
     // 专业表无 school_id，归属经「专业→院系→学校」链推导（fetchTab major 分支挂行）
     { prop: 'schoolId', label: '学校', optionsKey: 'schools' },
-    { prop: 'deptId', label: '所属院系', optionsKey: 'depts' },
+    { prop: 'deptId', label: '所属院系', optionsKey: 'collegeDepts' },
     { prop: 'status', label: '状态', options: STATUS_OPTIONS }
   ],
   clazz: [
     { prop: 'schoolId', label: '学校', optionsKey: 'schools' },
     // clazz 表有 dept_id 且列表出参透出（实测 "103"）⇒ 院系筛选直接可用
-    { prop: 'deptId', label: '所属院系', optionsKey: 'depts' },
+    { prop: 'deptId', label: '所属院系', optionsKey: 'collegeDepts' },
     { prop: 'majorId', label: '所属专业', optionsKey: 'majors' },
     { prop: 'gradeYear', label: '年级' /* options 由全量数据派生（fetchList 里填 gradeOptions） */ },
     { prop: 'status', label: '状态', options: STATUS_OPTIONS }
@@ -122,12 +123,12 @@ const FILTER_FIELDS: Partial<Record<TabKey, FilterDef[]>> = {
   // 是数据未挂的真实反映；把账号 deptId 挪到学校节点（如 201 计算机学院）下即生效。
   teacher: [
     { prop: 'schoolId', label: '学校', optionsKey: 'schools' },
-    { prop: 'deptId', label: '所属院系', optionsKey: 'depts' },
+    { prop: 'deptId', label: '所属院系', optionsKey: 'collegeDepts' },
     { prop: 'status', label: '状态', options: DEPT_STATUS_OPTIONS }
   ],
   student: [
     { prop: 'schoolId', label: '学校', optionsKey: 'schools' },
-    { prop: 'deptId', label: '所属院系', optionsKey: 'depts' },
+    { prop: 'deptId', label: '所属院系', optionsKey: 'collegeDepts' },
     { prop: 'status', label: '状态', options: DEPT_STATUS_OPTIONS }
   ]
 };
@@ -418,12 +419,24 @@ const form = reactive<Record<string, unknown>>({});
 const majorOptions = ref<{ value: string; label: string }[]>([]);
 const schoolOptions = ref<{ value: string; label: string }[]>([]);
 const deptOptions = ref<{ value: string; label: string }[]>([]);
+/** 学院级候选（ZH-0018）：剔学校根与教研室，口径与账号管理页统一（见 api/admin/deptScope.ts）。
+ *  「上级部门」字段仍走 depts 全量 —— 新建学院要挂到学校根下，剔了根就没得选。 */
+const collegeDeptOptions = ref<{ value: string; label: string }[]>([]);
 const clazzOptions = ref<{ value: string; label: string }[]>([]);
 const OPTION_LOADERS: Record<string, () => Promise<void>> = {
   depts: async () => {
     if (deptOptions.value.length) return;
     const res = await listDeptTree();
     if (res.ok) deptOptions.value = res.list.map(d => ({ value: String(d.deptId), label: d.deptName }));
+  },
+  collegeDepts: async () => {
+    if (collegeDeptOptions.value.length) return;
+    const res = await listDeptTree();
+    if (res.ok) {
+      collegeDeptOptions.value = pickCollegeDepts(res.list)
+        .map(d => ({ value: String(d.deptId), label: d.deptName }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'zh'));
+    }
   },
   majors: async () => {
     if (majorOptions.value.length) return;
@@ -460,7 +473,9 @@ type FormField = {
   type?: 'select' | 'date' | 'number';
   options?: { value: string; label: string }[];
   /** 动态下拉：渲染时从 OPTION_LOADERS 缓存取，避免 FORM_FIELDS 里写死数据 */
-  optionsKey?: 'majors' | 'schools' | 'depts' | 'clazzes';
+  optionsKey?: 'majors' | 'schools' | 'depts' | 'collegeDepts' | 'clazzes';
+  /** 必填（表单渲染星号 + submitForm 拦截）。目前只有「所属院系」用得到 */
+  required?: boolean;
 };
 
 const FORM_FIELDS: Record<string, FormField[]> = {
@@ -485,7 +500,8 @@ const FORM_FIELDS: Record<string, FormField[]> = {
     { prop: 'majorCode', label: '专业编码' },
     // 后端 createMajor 硬校验 deptId 必填（「所属院系不能为空」）——2026-11-02 探针实测发现，
     // 上轮补班级关联字段时漏了专业这个必填项
-    { prop: 'deptId', label: '所属院系', type: 'select', optionsKey: 'depts' },
+    // ★ 2026-12-09（ZH-0018）：候选剔学校根与教研室，前端也标必填（原来靠后端报错才发现）
+    { prop: 'deptId', label: '所属院系', type: 'select', optionsKey: 'collegeDepts', required: true },
     { prop: 'sortNo', label: '排序号', type: 'number' },
     { prop: 'status', label: '状态', type: 'select', options: STATUS_OPTIONS }
   ],
@@ -493,8 +509,10 @@ const FORM_FIELDS: Record<string, FormField[]> = {
     { prop: 'clazzName', label: '班级名称' },
     { prop: 'clazzCode', label: '班级编码' },
     { prop: 'schoolId', label: '所属学校', type: 'select', optionsKey: 'schools' },
-    // deptId 后端非必填（缺省不落），但班级筛选院系依赖它 ⇒ 表单补上，尽量让数据填全
-    { prop: 'deptId', label: '所属院系', type: 'select', optionsKey: 'depts' },
+    // ★ 2026-12-09（ZH-0018）：原来走全量 depts，下拉第一项就是学校根「贵州大学」，
+    //   而 openCreate 又把第一个选项当默认值 ⇒ 只选学校保存后 clazz.dept_id=200（学校根），
+    //   班级归属错桶。现在候选剔根+剔教研室，且不预填、标必填，必须主动选到学院。
+    { prop: 'deptId', label: '所属院系', type: 'select', optionsKey: 'collegeDepts', required: true },
     { prop: 'majorId', label: '所属专业', type: 'select', optionsKey: 'majors' },
     { prop: 'gradeYear', label: '年级', type: 'number' },
     { prop: 'status', label: '状态', type: 'select', options: STATUS_OPTIONS }
@@ -529,10 +547,11 @@ const currentFields = computed(() =>
     return { ...f, options };
   })
 );
-const dynamicOptions = (key: 'majors' | 'schools' | 'depts' | 'clazzes') =>
+const dynamicOptions = (key: 'majors' | 'schools' | 'depts' | 'collegeDepts' | 'clazzes') =>
   key === 'majors' ? majorOptions.value
   : key === 'schools' ? schoolOptions.value
   : key === 'depts' ? deptOptions.value
+  : key === 'collegeDepts' ? collegeDeptOptions.value
   : clazzOptions.value;
 
 /** 编辑/新增学期时实时显示总周数（改起止日期跟着变；派生值只读，不随表单提交） */
@@ -544,7 +563,7 @@ const termWeeksText = computed(() => {
 
 async function openCreate() {
   // 关联下拉数据先备齐再开弹窗，避免弹窗里下拉是空的
-  const keys = (FORM_FIELDS[active.value] ?? []).map(f => f.optionsKey).filter(Boolean) as ('majors' | 'schools')[];
+  const keys = (FORM_FIELDS[active.value] ?? []).map(f => f.optionsKey).filter(Boolean) as ('majors' | 'schools' | 'depts' | 'collegeDepts' | 'clazzes')[];
   await Promise.all([...new Set(keys)].map(k => OPTION_LOADERS[k]()));
   /** 院系「上级部门」默认值（2026-12-02）：列表只列学院/系，学校根节点已隐藏 ⇒ 上级留空建出来的
    *  节点会落成 parentId=0 的第二个根，既不显示、也没有任何入口能把它挂回去。所以新增时默认挂到
@@ -558,7 +577,10 @@ async function openCreate() {
   formMode.value = 'create';
   const init: Record<string, unknown> = {};
   currentFields.value.forEach(f => {
-    init[f.prop] = f.type === 'select' ? (f.options?.[0]?.value ?? '') : f.type === 'number' ? 0 : '';
+    // ★ 必填的 select 不预填（2026-12-09 / ZH-0018）：把「第一个选项」当默认值等于替用户做决定，
+    //   班级归属错桶就是这么来的 —— depts 全量排序后第一项恰好是学校根「贵州大学」。
+    if (f.type === 'select') init[f.prop] = f.required ? '' : (f.options?.[0]?.value ?? '');
+    else init[f.prop] = f.type === 'number' ? 0 : '';
   });
   if (deptRootId) init.parentId = deptRootId;
   if (active.value === 'school') init.schoolId = undefined;
@@ -568,7 +590,7 @@ async function openCreate() {
 }
 
 async function openEdit(row: Record<string, unknown>) {
-  const keys = (FORM_FIELDS[active.value] ?? []).map(f => f.optionsKey).filter(Boolean) as ('majors' | 'schools')[];
+  const keys = (FORM_FIELDS[active.value] ?? []).map(f => f.optionsKey).filter(Boolean) as ('majors' | 'schools' | 'depts' | 'collegeDepts' | 'clazzes')[];
   await Promise.all([...new Set(keys)].map(k => OPTION_LOADERS[k]()));
   formMode.value = 'edit';
   Object.keys(form).forEach(k => delete form[k]);
@@ -582,6 +604,23 @@ async function openEdit(row: Record<string, unknown>) {
 }
 
 async function submitForm() {
+  /* ★ 2026-12-09（ZH-0018）：必填项在前端拦一道。
+   *   后端 createClazz 只校验班级名称/代码，deptId 空着也能落库 ⇒ 建出「无院系」的班级，
+   *   之后按院系统计/排课筛全落空，问题要到很后面才暴露。 */
+  const missing = currentFields.value.filter(f => f.required && !String(form[f.prop] ?? '').trim());
+  if (missing.length) {
+    ElMessage.warning(`请填写：${missing.map(f => f.label).join('、')}`);
+    return;
+  }
+  /* 所属院系必须落在学院级候选里：绕过下拉（编辑历史数据）传进来的 200（学校根）
+   * 或教研室 id 一律拒掉，否则等于把 ZH-0018 换个入口重现。 */
+  if (active.value === 'clazz' || active.value === 'major') {
+    const v = String(form.deptId ?? '');
+    if (v && !collegeDeptOptions.value.some(o => o.value === v)) {
+      ElMessage.warning('所属院系要选具体学院，不能选学校本身或教研室');
+      return;
+    }
+  }
   saving.value = true;
   try {
     if (active.value === 'school') {
@@ -1036,7 +1075,7 @@ async function exportCsv() {
 
   <el-dialog draggable v-model="formVisible" :title="formMode === 'create' ? '新增' : '编辑'" width="440px">
     <el-form label-width="88px" label-position="left">
-      <el-form-item v-for="f in currentFields" :key="f.prop" :label="f.label">
+      <el-form-item v-for="f in currentFields" :key="f.prop" :label="f.label" :required="f.required">
         <el-select v-if="f.type === 'select'" v-model="form[f.prop]" style="width: 100%">
           <el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>

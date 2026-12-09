@@ -44,6 +44,56 @@ const treeData = ref<PermissionNodeVo[]>([]);
 const treeRef = ref();
 /** 勾选期间开 strictly，回显已授权集合不做父子级联；nextTick 后关掉恢复级联交互 */
 const checkStrictly = ref(false);
+/** 被「端过滤」隐藏、但原本已授权的菜单 id（ZH-0026）：保存时要原样并回去 */
+const hiddenMenuIds = ref<number[]>([]);
+
+/**
+ * 权限树的「端」过滤（ZH-0026，2026-12-09）。
+ *
+ * <p>原来弹窗把 sys_menu 全树直接铺开：给「学生」角色配权限时，423 个 checkbox 里混着
+ * `system:user:delete` 这类管理端权限，勾上就真生效 ⇒ 能配出越权角色。
+ *
+ * <p>口径（2026-12-09 确认「按角色类型过滤」）：role_key 含 student 只渲染学生端的顶层子树、
+ * 含 teacher 只渲染教师端；admin / common 不限，仍旧全树。
+ *
+ * <p>两个必须守住的点：
+ * <ol>
+ *   <li>只过滤<b>顶层菜单</b>，选中子树整棵保留 —— 顶层 path/名称就代表它是哪一端，子孙无需再判；</li>
+ *   <li>过滤只影响展示与勾选，<b>不能改变原有授权</b>：后端保存是整表重建，若把没渲染出来的端
+ *       一并提交成"未勾选"，等于静默剥权。所以隐藏部分记在 {@link hiddenMenuIds}，保存时并回去。</li>
+ * </ol>
+ */
+type MenuSide = 'admin' | 'teacher' | 'student';
+
+function sideOfMenu(node: PermissionNodeVo): MenuSide {
+  const path = String(node.path ?? '').toLowerCase();
+  const name = String(node.menuName ?? '');
+  if (/student|mp-stu|stu\b/.test(path) || /学生/.test(name)) return 'student';
+  if (/teacher|mp-teacher/.test(path) || /教师/.test(name)) return 'teacher';
+  return 'admin';
+}
+
+/** 该角色只该看哪一端；null = 不限制（管理员 / 普通角色） */
+function scopeOfRole(roleKey: string): MenuSide | null {
+  if (/student/i.test(roleKey)) return 'student';
+  if (/teacher/i.test(roleKey)) return 'teacher';
+  return null;
+}
+
+function flattenMenuIds(nodes: PermissionNodeVo[], out: Set<number> = new Set<number>()): Set<number> {
+  for (const n of nodes) {
+    out.add(n.menuId);
+    if (n.children?.length) flattenMenuIds(n.children, out);
+  }
+  return out;
+}
+
+const permScopeHint = computed(() => {
+  const scope = scopeOfRole(currentRole.value?.roleKey ?? '');
+  if (!scope) return '';
+  const label = scope === 'student' ? '学生端' : '教师端';
+  return `按角色类型只显示${label}菜单；其它端的原有授权保持不变（不会被清掉）。`;
+});
 
 async function openPerms(row: AdminRoleVo) {
   currentRole.value = row;
@@ -51,7 +101,15 @@ async function openPerms(row: AdminRoleVo) {
   permLoading.value = true;
   try {
     const [tree, menuIds] = await Promise.all([fetchPermissionTree(), fetchRoleMenuIds(row.roleId)]);
-    treeData.value = tree ?? [];
+    const all = tree ?? [];
+    const scope = scopeOfRole(row.roleKey);
+    const visible = scope ? all.filter(n => sideOfMenu(n) === scope) : all;
+    /* 过滤后为空（该端在 sys_menu 里还没有菜单节点，或角色是刚建的）⇒ 退回全树。
+       空树比"看到别人的端"更糟：一个权限都配不了，功能直接死。 */
+    treeData.value = visible.length ? visible : all;
+    /* 原授权里落在「没渲染出来的端」的部分：保存是整表重建，不并回去就等于静默剥权 */
+    const visibleIds = flattenMenuIds(treeData.value);
+    hiddenMenuIds.value = (menuIds ?? []).filter(id => !visibleIds.has(id));
     checkStrictly.value = true;
     await nextTick();
     treeRef.value?.setCheckedKeys(menuIds ?? []);
@@ -65,7 +123,12 @@ async function openPerms(row: AdminRoleVo) {
 async function savePerms() {
   if (!currentRole.value) return;
   // 半选的父节点也要带上：B-8 是整表重建，丢了父级会导致菜单树断链
-  const checked = [...treeRef.value.getCheckedKeys(), ...treeRef.value.getHalfCheckedKeys()];
+  const checked = [
+    ...treeRef.value.getCheckedKeys(),
+    ...treeRef.value.getHalfCheckedKeys(),
+    // ZH-0026：被端过滤隐藏、但原本已授权的菜单必须原样并回去 —— 不并就是静默剥权
+    ...hiddenMenuIds.value
+  ];
   permSaving.value = true;
   try {
     await assignRolePermissions(currentRole.value.roleId, checked);
@@ -155,6 +218,10 @@ onMounted(fetchList);
     :title="`配置权限 · ${currentRole?.roleName ?? ''}`"
     width="520px"
   >
+    <div v-if="permScopeHint" class="perm-scope-hint">
+      <ZkIcon name="info" :size="14" />
+      <span>{{ permScopeHint }}</span>
+    </div>
     <div v-loading="permLoading" class="perm-tree-box">
       <el-tree
         ref="treeRef"
@@ -183,6 +250,19 @@ onMounted(fetchList);
 <style scoped>
 .role-name {
   font-weight: 600;
+}
+/* 端过滤提示条（ZH-0026）：说明为什么树里只剩这一端，避免被当成"权限丢了" */
+.perm-scope-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--brand-50, #eef4ff);
+  color: var(--ink-600, #4b5563);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 .perm-tree-box {
   max-height: 52vh;

@@ -9,6 +9,7 @@
  * ★ 学生列表接口实测**不返回 roleKeys**（教师返回了）⇒ 列表渲染一律不依赖该字段。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import ZkIcon from '@/components/ZkIcon.vue';
 import ProfileDetail from '@/components/ProfileDetail.vue';
@@ -21,9 +22,24 @@ import type { AdminUserVo } from '@/types/admin';
 
 const props = defineProps<{ mode: 'teacher' | 'student' }>();
 
+const router = useRouter();
+
 const isTeacher = computed(() => props.mode === 'teacher');
 const roleKey = computed(() => (isTeacher.value ? 'teacher' : 'student'));
 const pageTitle = computed(() => (isTeacher.value ? '教师管理' : '学生管理'));
+
+/**
+ * 建档入口（ZH-0025，2026-12-09）。
+ *
+ * <p>本页是**只读**的：后端只有 `GET /students/{id}/profile`，没有 PUT/POST，
+ * 所以这里不提供编辑表单，也不假装能编辑。但「新增学生 / 批量导入」的能力是存在的，
+ * 在「账号管理」页（新增账号可选角色=学生、批量导入按 CSV 建号）——
+ * 缺陷单把它判成"功能缺口、新生只能手工入库"，实际是**入口没给**。
+ * 这里补两个直达入口，带 roleKey 与 open 参数，过去后自动把弹窗打开并预置角色。
+ */
+function goAccounts(action: 'create' | 'import') {
+  router.push({ path: '/admin/accounts', query: { roleKey: roleKey.value, open: action } });
+}
 
 /* ---------------- 列表 ---------------- */
 const listLoading = ref(false);
@@ -264,6 +280,16 @@ onBeforeUnmount(() => {
 <template>
   <div class="page-head">
     <h1>{{ pageTitle }}</h1>
+    <!-- ZH-0025：本页只读（后端无建档端点），能力在「账号管理」页；给直达入口，
+         避免被误判成"功能缺口、新生只能手工入库" -->
+    <div class="actions">
+      <el-button @click="goAccounts('import')">
+        <ZkIcon name="upload" :size="15" style="margin-right: 4px" />批量导入
+      </el-button>
+      <el-button type="primary" @click="goAccounts('create')">
+        <ZkIcon name="plus" :size="15" style="margin-right: 4px" />新增{{ isTeacher ? '教师' : '学生' }}
+      </el-button>
+    </div>
   </div>
 
   <div class="g6-wrap">
