@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "2f17d6c0c568e62424e5c7a7024811dd93732a25",
-  "commitShort": "2f17d6c",
-  "commitTime": "2026-12-09T12:20:04+08:00",
-  "commitSubject": "feat(courses): 课程状态 archived 文案改为「已结课」",
-  "buildTime": "2026-12-09T04:20:54.780Z",
+  "commit": "7a7cf9acfc7d356f12838fe0c3fdd0577e491af1",
+  "commitShort": "7a7cf9a",
+  "commitTime": "2026-12-09T13:59:29+08:00",
+  "commitSubject": "feat(students): 学生列表行直接显示「班级 · 专业」",
+  "buildTime": "2026-12-09T05:59:45.251Z",
   "worktreeDirty": false,
   "builder": "vite/zk-build-version"
 }
