@@ -236,9 +236,6 @@ onMounted(load);
         <!-- ② 左：个人资料（只读身份 + 可编辑四项） -->
         <section class="card card-pad">
           <div class="card-title">个人资料</div>
-          <div class="small muted" style="margin-top: -6px; margin-bottom: 14px">
-            账号与身份信息由学校统一维护；昵称、性别、邮箱、手机号为本人可改项。
-          </div>
 
           <div class="kv-grid">
             <div class="kv"><span class="k">登录账号</span><span class="v mono">{{ userName }}</span></div>
@@ -310,17 +307,6 @@ onMounted(load);
             </div>
           </section>
 
-          <section class="card card-pad">
-            <div class="card-title">关于本页</div>
-            <ul class="note-list">
-              <li>本页只展示<strong>当前登录人自己</strong>的资料，不涉及对其他账号的操作。</li>
-              <li>
-                学生端的「登录设备、通知偏好、注销账户」依赖学生端专属接口，管理端后端未提供，
-                因此本页不设这三块入口——避免出现点了没有反应的假按钮。
-              </li>
-              <li>需要改角色、部门、岗位或重置他人密码，请到「账号管理」由管理员操作。</li>
-            </ul>
-          </section>
         </div>
       </div>
     </template>
@@ -517,17 +503,5 @@ onMounted(load);
   font-size: 13px;
   font-weight: 700;
   color: var(--ink-900);
-}
-
-/* ---------- 说明 ---------- */
-.note-list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13px;
-  line-height: 1.8;
-  color: var(--ink-600);
-}
-.note-list li + li {
-  margin-top: 6px;
 }
 </style>
