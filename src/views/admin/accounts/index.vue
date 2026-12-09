@@ -1177,6 +1177,18 @@ async function openFootprint(row: AdminUserVo) {
           <span class="badge" :class="ROLE_BADGE[primaryRoleKey(row)]">{{ rolesText(row) }}</span>
         </template>
       </el-table-column>
+      <!-- 班级 / 专业（2026-12-09 业主口径：账号管理里的学生要能看出读什么专业）。
+           仅学生行有值；教师/管理员留「—」，保证列宽不跳。
+           学生列表和账号列表共用同一个 /api/v1/admin/users，majorName 由 clazz.major_name 带出。 -->
+      <el-table-column label="班级 / 专业" min-width="168">
+        <template #default="{ row }">
+          <div v-if="row.clazzId || row.className" class="clazz-cell">
+            <div class="clazz-name">{{ row.className || '未分班' }}</div>
+            <div class="small muted">{{ row.majorName || '未绑定专业' }}</div>
+          </div>
+          <span v-else class="muted">—</span>
+        </template>
+      </el-table-column>
       <el-table-column label="状态" width="84" prop="status" sortable="custom">
         <template #default="{ row }">
           <span class="badge" :class="statusBadge(row.status)">{{ statusLabel(row.status) }}</span>
@@ -1391,8 +1403,11 @@ async function openFootprint(row: AdminUserVo) {
       <div class="pf-row"><span class="k">工号/学号</span><span>{{ detailRow.userNo || '—' }}</span></div>
       <div class="pf-row"><span class="k">所属学校</span><span>{{ detailRow.schoolName || '—' }}</span></div>
       <div class="pf-row"><span class="k">所属院系</span><span>{{ detailRow.deptName || '—' }}</span></div>
-      <!-- 学生账号补「所属班级」：学籍归属靠班级定位，详情里没有班级等于看不出这个学生属于哪个班。
-           教师/管理员没有班级（biz_user_ext 无 clazz_id），这一行不出现。 -->
+      <!-- 学生账号补「所属班级 / 专业」：学籍归属靠班级定位，详情里没有专业等于看不出这个学生读什么专业。
+           教师/管理员没有班级专业（biz_user_ext 无 clazz_id），这两行不出现。 -->
+      <div v-if="isStudentRow(detailRow)" class="pf-row">
+        <span class="k">所属专业</span><span>{{ detailRow.majorName || '未绑定专业' }}</span>
+      </div>
       <div v-if="isStudentRow(detailRow)" class="pf-row"><span class="k">所属班级</span><span>{{ clazzText(detailRow) }}</span></div>
       <div class="pf-row"><span class="k">创建时间</span><span>{{ detailRow.createTime || '—' }}</span></div>
       <div class="pf-row"><span class="k">首次登录需改密</span><span>{{ detailRow.mustChangePwd ? '是' : '否' }}</span></div>
@@ -1983,5 +1998,25 @@ async function openFootprint(row: AdminUserVo) {
   font-size: 14px;
   font-weight: 600;
   color: var(--ink-700, #3a4256);
+}
+/* 班级 / 专业单元格：两行紧凑排布，专业用小字弱化，避免和数据列抢注意力 */
+.clazz-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.35;
+  min-width: 0;
+}
+.clazz-name {
+  font-size: 13px;
+  color: var(--ink-800, #262c3a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clazz-cell .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
