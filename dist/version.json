@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "7a7cf9acfc7d356f12838fe0c3fdd0577e491af1",
-  "commitShort": "7a7cf9a",
-  "commitTime": "2026-12-09T13:59:29+08:00",
-  "commitSubject": "feat(students): 学生列表行直接显示「班级 · 专业」",
-  "buildTime": "2026-12-09T05:59:45.251Z",
+  "commit": "8d6df1ea60db44bc84709533bdb1f4c2dc142db7",
+  "commitShort": "8d6df1e",
+  "commitTime": "2026-12-09T14:05:55+08:00",
+  "commitSubject": "feat(accounts): 账号管理列表/详情显示学生「班级 · 专业」",
+  "buildTime": "2026-12-09T06:06:01.720Z",
   "worktreeDirty": false,
   "builder": "vite/zk-build-version"
 }
