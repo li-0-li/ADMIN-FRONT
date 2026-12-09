@@ -27,8 +27,14 @@
  *
  * ★ `currentStep` 口径：后端 `classroom_session.current_step_index`，LiveServiceImpl 注释写明
  *   「指向当前进行中的步骤」，即 0 起索引 ⇒ 界面显示 `第 N 步`（N=index+1），悬停可看原始值。
+ *
+ * ★ 2026-12-09 增补：教师一开课就能在列表上直接看到「推进到哪一步」。
+ *   会话出参**只有** currentStep 序号，没有步骤名也没有总步数 ⇒ 对当前页逐行调
+ *   `/sessions/{id}/step-logs` 拼出「步骤名 · 完成数/总数 + 进度条」，限并发 4、单项失败
+ *   静默降级回「第 N 步」序号（不弹红条、不空列）。进行中/迟到缺勤的会话每 30 秒自动重拉，
+ *   标签页不可见时暂停，工具栏可关。
  */
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import ZkIcon from '@/components/ZkIcon.vue';
 import { useUserStore } from '@/store/user';
@@ -37,8 +43,8 @@ import {
   exportPatrolSessions,
   listPatrolPlans,
   listPatrolSessions,
-  listSessionStepLogs,
   probePatrolPlans,
+  probeSessionSteps,
   removePatrolPlan,
   updatePatrolPlan,
   uploadPatrolRecord,
@@ -131,13 +137,16 @@ const stats = reactive<Record<string, number | null>>({
   ended: null
 });
 
-async function loadList() {
+async function loadList(forceSteps = false) {
   loading.value = true;
   loadError.value = '';
   try {
     const res = await listPatrolSessions({ status: query.status, page: query.page, pageSize: query.pageSize });
     rows.value = res?.list ?? [];
     total.value = res?.total ?? 0;
+    lastRefresh.value = nowText();
+    // 步骤进度独立流入：不阻塞列表 loading 收尾，逐行填进去（换页时按 sessionId 命中缓存）
+    void ensureSteps(rows.value, { force: forceSteps });
   } catch {
     // 请求层已弹提示；这里只把界面切到"取不到"状态，不留旧数据充数
     rows.value = [];
@@ -160,6 +169,161 @@ async function loadStats() {
       }
     })
   );
+}
+
+/* ---------------- 会话步骤进度（列表内联） ---------------- */
+
+/** 列表单行的步骤进度快照（按 sessionId 存，换页不清：来回翻页不重复请求） */
+interface StepCell {
+  state: 'loading' | 'ok' | 'empty' | 'denied' | 'error';
+  steps: SessionStepLogVO[];
+  done: number;
+  total: number;
+  /** 当前进行中（doing）的步骤名；没有 doing 时取已完成数的下一步 */
+  name: string;
+}
+
+const stepCells = reactive<Record<string, StepCell>>({});
+
+/** 只对进行中/迟到缺勤做定时重拉：已结束的步骤不会再变，白拉 */
+const LIVE_STATUS = new Set(['ongoing', 'late_absent']);
+
+/** 从步骤数组算 done / total / 当前步骤名；空数组返回 0 与空名，不补假数据 */
+function snapshotSteps(steps: SessionStepLogVO[]): Pick<StepCell, 'done' | 'total' | 'name'> {
+  const total = steps.length;
+  const done = steps.filter((s) => String(s.status ?? '') === 'done').length;
+  const doing = steps.find((s) => String(s.status ?? '') === 'doing');
+  const fallback = total ? steps[Math.min(done, total - 1)] : undefined;
+  return { total, done, name: String(doing?.stepName || fallback?.stepName || '') };
+}
+
+/** 限并发跑一批异步任务；单个失败不影响其余 */
+async function runPool(tasks: Array<() => Promise<void>>, limit = 4) {
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, tasks.length) }, async () => {
+    while (cursor < tasks.length) {
+      const i = cursor++;
+      try {
+        await tasks[i]();
+      } catch {
+        /* 单项失败已在 probeSessionSteps 内部兜底 */
+      }
+    }
+  });
+  await Promise.all(workers);
+}
+
+/**
+ * 补齐当前页会话的步骤进度。
+ * - 默认：只拉「没有缓存 / 上次失败」的行，翻页来回走不会重复打接口；
+ * - `force=true`（手动刷新 / 30 秒轮询）：全部重拉；
+ * - `onlyLive=true`（轮询）：只碰进行中/迟到缺勤 —— 已结束的步骤不会再变。
+ * ★ 轮询重拉**不置 loading**，否则进度条每 30 秒闪一次「读取中」。
+ */
+async function ensureSteps(list: PatrolSessionVO[], opts: { onlyLive?: boolean; force?: boolean } = {}) {
+  const { onlyLive = false, force = false } = opts;
+  if (!canSeeSteps.value || !list.length) return;
+  const scope = onlyLive ? list.filter((r) => LIVE_STATUS.has(String(r.status ?? ''))) : list;
+  const targets = scope.filter((row) => {
+    if (force) return true;
+    const c = stepCells[String(row.sessionId)];
+    return !c || c.state === 'error' || c.state === 'loading';
+  });
+  if (!targets.length) return;
+  const tasks = targets.map((row) => async () => {
+    const id = String(row.sessionId);
+    if (!onlyLive && !force) stepCells[id] = { state: 'loading', steps: [], done: 0, total: 0, name: '' };
+    const res = await probeSessionSteps(row.sessionId);
+    stepCells[id] = { state: res.state, steps: res.steps, ...snapshotSteps(res.steps) };
+  });
+  await runPool(tasks, 4);
+}
+
+/** 模板用：拿一行的进度快照（只有 ok 才画进度条，其余走降级分支） */
+function cellOf(row: PatrolSessionVO): StepCell | null {
+  const c = stepCells[String(row.sessionId)];
+  return c ?? null;
+}
+
+function cellPct(c: StepCell | null) {
+  if (!c || !c.total) return '0%';
+  return `${Math.round((c.done / c.total) * 100)}%`;
+}
+
+/**
+ * 步骤表为空时的文案要按会话状态分开说 —— 实测远端 72 个会话里 57 个没有步骤流水，
+ * 全写「未推进」会让"教师已开课但没点步骤"和"课还没开始"看起来一样。
+ * 教师端只在**推进步骤**时写 session_step_log（LiveServiceImpl 的 upsertStepLog），
+ * 单纯开课不一定有流水，所以这里要保留 currentStep 这个仅有的序号信息。
+ */
+function emptyLabel(row: PatrolSessionVO) {
+  const st = String(row.status ?? '');
+  if (st === 'waiting') return '未开课';
+  const n = row.currentStep;
+  if ((st === 'ongoing' || st === 'late_absent') && n !== null && n !== undefined) {
+    return `已开课 · 第 ${n + 1} 步`;
+  }
+  return '无步骤记录';
+}
+
+function emptyHint(row: PatrolSessionVO) {
+  const st = String(row.status ?? '');
+  if (st === 'waiting') return '教师还没开始上课；开课后这里会自动显示推进到第几步';
+  if (st === 'ongoing' || st === 'late_absent') {
+    return '后端只有 current_step_index 序号、没有步骤流水 —— 教师端每点一次「下一步」都会写一条，届时这里会显示步骤名和完成数';
+  }
+  return '这堂课有会话记录，但没有步骤执行流水（教师端未按模板推进步骤）';
+}
+
+/* ---------------- 自动轮询（30 秒，进行中会话） ---------------- */
+
+const AUTO_MS = 30000;
+const autoRefresh = ref(true);
+const lastRefresh = ref('');
+
+/** 静默重拉：不置列表 loading、失败不弹条，界面保持旧数据 */
+async function quietRefresh() {
+  try {
+    const res = await listPatrolSessions(
+      { status: query.status, page: query.page, pageSize: query.pageSize },
+      { silent: true }
+    );
+    rows.value = res?.list ?? [];
+    total.value = res?.total ?? 0;
+    loadError.value = '';
+    lastRefresh.value = nowText();
+    await ensureSteps(rows.value, { onlyLive: true, force: true });
+    void loadStats();
+  } catch {
+    /* 轮询失败保持现状，等下一次或用户手动刷新 */
+  }
+}
+
+function nowText() {
+  return new Date().toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+let timer: ReturnType<typeof setInterval> | null = null;
+
+function stopTimer() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+function startTimer() {
+  stopTimer();
+  if (!autoRefresh.value) return;
+  timer = setInterval(() => {
+    // 切到后台标签页不拉：没人看，白白占请求
+    if (document.visibilityState === 'visible') void quietRefresh();
+  }, AUTO_MS);
+}
+
+function onAutoChange() {
+  startTimer();
+  if (autoRefresh.value) void quietRefresh();
 }
 
 /* ---------------- 计划层：能力探测（旧包回退） ---------------- */
@@ -524,20 +688,42 @@ const stepError = ref('');
 
 async function openSteps(row: PatrolSessionVO) {
   if (!canSeeSteps.value) return;
+  const id = String(row.sessionId);
   current.value = row;
-  stepLogs.value = [];
-  stepError.value = '';
   drawerOpen.value = true;
-  stepLoading.value = true;
+
+  // 列表已经拉过就用缓存秒开（不必每次点开都闪骨架），随后再刷新一次保证是最新
+  const cached = stepCells[id];
+  if (cached && (cached.state === 'ok' || cached.state === 'empty')) {
+    stepLogs.value = cached.steps;
+    stepError.value = cached.state === 'empty' ? '这堂课还没有步骤执行记录（教师端未推进过课堂步骤）。' : '';
+    stepLoading.value = false;
+  } else {
+    stepLogs.value = [];
+    stepError.value = '';
+    stepLoading.value = true;
+  }
+
   try {
-    // silent：403/失败用抽屉内文案说明，不弹红条（403 在这里只可能是授权，不是故障）
-    stepLogs.value = await listSessionStepLogs(row.sessionId, { silent: true });
-    if (!stepLogs.value.length) stepError.value = '这堂课还没有步骤执行记录（教师端未推进过课堂步骤）。';
+    const res = await probeSessionSteps(row.sessionId);
+    stepCells[id] = { state: res.state, steps: res.steps, ...snapshotSteps(res.steps) };
+    // 请求期间用户可能已经点了别的行，别把结果写到错的会话上
+    if (String(current.value?.sessionId ?? '') !== id) return;
+    stepLogs.value = res.steps;
+    stepError.value =
+      res.state === 'ok'
+        ? ''
+        : res.state === 'denied'
+          ? '步骤明细取不到：当前账号缺 admin:patrol:steplogs 授权（菜单 3276），请联系管理员。'
+          : res.state === 'empty'
+            ? '这堂课还没有步骤执行记录（教师端未推进过课堂步骤）。'
+            : '步骤明细取不到：接口异常或网络问题，可稍后重试。';
   } catch {
+    if (String(current.value?.sessionId ?? '') !== id) return;
     stepLogs.value = [];
     stepError.value = '步骤明细取不到：多半是当前账号缺 admin:patrol:steplogs 授权，也可能是接口异常。';
   } finally {
-    stepLoading.value = false;
+    if (String(current.value?.sessionId ?? '') === id) stepLoading.value = false;
   }
 }
 
@@ -590,7 +776,7 @@ function onSizeChange(s: number) {
 async function refreshAll() {
   // 探测先跑：计划列表要不要发请求取决于它
   planProbe.value = await probePatrolPlans();
-  await Promise.all([loadList(), loadStats(), loadPlans()]);
+  await Promise.all([loadList(true), loadStats(), loadPlans()]);
 }
 
 const statusOptions = [
@@ -601,7 +787,13 @@ const statusOptions = [
   { value: 'ended', label: '已结束' }
 ];
 
-onMounted(refreshAll);
+onMounted(() => {
+  void refreshAll();
+  startTimer();
+});
+
+// 离开页面必须清掉定时器，否则路由切走后还在后台拉接口
+onBeforeUnmount(stopTimer);
 </script>
 
 <template>
@@ -791,10 +983,16 @@ onMounted(refreshAll);
   <div class="toolbar">
     <div class="left">
       <span class="small muted">
-        会话由教师端开课自动产生。点「查看步骤」看该课堂上课模板的步骤执行；巡查结论后端没有写端点，目前只读。
+        会话由教师端开课自动产生：教师一开课，下表「进度」列就会显示当前推进到第几步（步骤名 + 已完成/总步数）。
+        点「查看步骤」看完整时间轴；巡查结论后端没有写端点，目前只读。
+      </span>
+      <span v-if="!canSeeSteps" class="small muted" style="margin-left: 6px">
+        当前账号缺 admin:patrol:steplogs 授权，进度列只能显示步骤序号。
       </span>
     </div>
     <div class="right">
+      <el-checkbox v-model="autoRefresh" @change="onAutoChange">每 30 秒自动刷新</el-checkbox>
+      <span v-if="lastRefresh" class="small muted">上次 {{ lastRefresh }}</span>
       <el-select v-model="query.status" placeholder="全部会话状态" style="width: 150px" @change="onStatusChange">
         <el-option v-for="o in statusOptions" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
@@ -839,10 +1037,32 @@ onMounted(refreshAll);
           <span class="tagx" :class="view(SESSION_STATUS, row.status).tone">{{ view(SESSION_STATUS, row.status).label }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="当前步骤" width="96" align="center">
+      <el-table-column label="进度 · 当前步骤" min-width="190">
         <template #default="{ row }">
+          <div v-if="cellOf(row)?.state === 'ok'" class="pg">
+            <div class="pg-top">
+              <span class="pg-name" :title="cellOf(row)?.name || '未命名步骤'">{{ cellOf(row)?.name || '（未命名步骤）' }}</span>
+              <span class="pg-count">{{ cellOf(row)?.done }}/{{ cellOf(row)?.total }}</span>
+            </div>
+            <div class="mini-bar mini-bar-sm">
+              <i :style="{ width: cellPct(cellOf(row)) }"></i>
+            </div>
+          </div>
+          <span v-else-if="cellOf(row)?.state === 'loading'" class="small muted">读取中…</span>
           <el-tooltip
-            v-if="row.currentStep !== null && row.currentStep !== undefined"
+            v-else-if="cellOf(row)?.state === 'denied'"
+            content="当前账号缺 admin:patrol:steplogs 授权（菜单 3276），只能看到步骤序号"
+            placement="top"
+          >
+            <span class="small muted">
+              {{ row.currentStep !== null && row.currentStep !== undefined ? `第 ${row.currentStep + 1} 步` : '—' }}
+            </span>
+          </el-tooltip>
+          <span v-else-if="cellOf(row)?.state === 'empty'" class="small muted" :title="emptyHint(row)">
+            {{ emptyLabel(row) }}
+          </span>
+          <el-tooltip
+            v-else-if="row.currentStep !== null && row.currentStep !== undefined"
             :content="`后端 current_step_index = ${row.currentStep}（指向当前进行中的步骤，0 起）`"
             placement="top"
           >
@@ -1371,5 +1591,36 @@ onMounted(refreshAll);
 }
 .mini-bar.over i {
   background: var(--warning, #f59e0b);
+}
+/* 列表内联进度（2026-12-09）：步骤名 + 完成数/总数 + 细进度条 */
+.pg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pg-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-800, #1f2937);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pg-count {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--ink-500, #6b7280);
+  font-variant-numeric: tabular-nums;
+}
+.mini-bar-sm {
+  width: 100%;
+  height: 5px;
 }
 </style>

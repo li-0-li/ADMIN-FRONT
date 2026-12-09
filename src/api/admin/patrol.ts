@@ -290,3 +290,43 @@ export function exportPatrolSessions(status?: string) {
     data: { status: status || undefined }
   });
 }
+
+/* ------------------------------------------------------------------ *
+ * 步骤进度探测（2026-12-09：列表内联显示「推进到哪一步」）
+ * ------------------------------------------------------------------ */
+
+/**
+ * 单会话步骤探测的四种结果。**必须分清楚**，否则界面会把"没授权"说成"没数据"：
+ *  - `ok`     拿到步骤数组，可算 完成数/总数/当前步骤名；
+ *  - `empty`  接口通了但返回空数组 —— 教师端还没推进过任何步骤，是真的"未开课/未推进"；
+ *  - `denied` 业务码 401/403 —— 账号缺 `admin:patrol:steplogs`（3276），不是没数据；
+ *  - `error`  网络异常或其它业务错 —— 只能降级成"第 N 步"序号。
+ *
+ * ★ 这里用 rawRequest 而不是 request：业务错是 HTTP 200 + 信封 code，
+ *   request 会直接抛错、401 还会跳登录；探测需要把 403 认出来当"没权限"而不是当故障。
+ * ★ 也正因如此，探测失败**不能弹红条**（silent），进度列自己降级显示。
+ */
+export type StepProbeState = 'ok' | 'empty' | 'denied' | 'error';
+
+export interface StepProbeResult {
+  state: StepProbeState;
+  steps: SessionStepLogVO[];
+}
+
+export async function probeSessionSteps(sessionId: string | number): Promise<StepProbeResult> {
+  try {
+    const body = await rawRequest<SessionStepLogVO[]>({
+      url: `/api/v1/sessions/${String(sessionId)}/step-logs`,
+      method: 'get',
+      silent: true
+    });
+    const code = body.code;
+    if (code === 401 || code === 403) return { state: 'denied', steps: [] };
+    // 其它业务错（会话不存在 / 参数错）按"没有步骤数据"处理，别在列表里刷错误
+    if (code !== undefined && code !== 0 && code !== 200) return { state: 'empty', steps: [] };
+    const data = Array.isArray(body.data) ? body.data : [];
+    return { state: data.length ? 'ok' : 'empty', steps: data };
+  } catch {
+    return { state: 'error', steps: [] };
+  }
+}
