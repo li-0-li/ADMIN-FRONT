@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "3c9be6346ff08f9ec1188d00f9ef092042fd155d",
-  "commitShort": "3c9be63",
-  "commitTime": "2026-12-09T14:39:56+08:00",
-  "commitSubject": "feat(profile): 个人信息页按学生端版式重做，补登录设备管理",
-  "buildTime": "2026-12-09T06:42:10.817Z",
-  "worktreeDirty": false,
+  "commit": "2542be6321eef1ea03e860eda464dc22819e8086",
+  "commitShort": "2542be6",
+  "commitTime": "2026-12-09T14:42:11+08:00",
+  "commitSubject": "build(admin): 重建产物（个人信息页新版式 + 登录设备）",
+  "buildTime": "2026-12-09T08:13:42.983Z",
+  "worktreeDirty": true,
   "builder": "vite/zk-build-version"
 }
