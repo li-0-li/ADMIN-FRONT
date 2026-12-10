@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "c8699626fa91c2e3e6b0e4b46448fe167e3c5123",
-  "commitShort": "c869962",
-  "commitTime": "2026-12-10T09:15:49+08:00",
-  "commitSubject": "refactor(admin): 按业主口径删除课堂巡查页（页面 / 接口封装 / 菜单 / 快捷入口）",
-  "buildTime": "2026-12-10T01:19:54.963Z",
+  "commit": "870607a71e0f57fe1df7090b93a61b6ff9a8e182",
+  "commitShort": "870607a",
+  "commitTime": "2026-12-10T12:31:14+08:00",
+  "commitSubject": "fix(admin): 排课页三处「假成功/不让位」与整学期查询截断",
+  "buildTime": "2026-12-10T04:31:44.248Z",
   "worktreeDirty": false,
   "builder": "vite/zk-build-version"
 }
