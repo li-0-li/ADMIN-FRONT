@@ -475,7 +475,7 @@ interface HealthCard {
  * 换成真卡就全变「—」，比占位卡更糟 ⇒ 双形态：
  *   旧包：原型 4 卡原样（当前上课课堂 / CPU / 内存 / 今日异常）
  *   新包：磁盘、连接池顶替两张无数据源的占位卡（业主 10-30 拍板）
- * 被顶掉的两条信息没有丢：课堂数据指向「课堂巡查」页（下方空态卡有说明），
+ * 被顶掉的两条信息没有丢：课堂数据本就无接口可用（2026-12-09 巡查页删除后也无页面可跳，空态卡里写明），
  * 异常情况由综合判定条 + ERROR 日志块承接（比一张恒为「—」的卡有用）。
  */
 
@@ -846,7 +846,7 @@ const trendHint = computed(() => {
             <!-- 不用 el-empty：本仓从没引入过它的默认插图，实测渲染成一个灰块 -->
             <div class="center empty-box">
               <div class="icon-box lg gap-icon"><ZkIcon name="list-checks" :size="24" /></div>
-              <div class="small muted">课堂数据请到「课堂巡查」页查看。</div>
+              <div class="small muted">后端未提供课堂实时数据接口，管理端没有对应页面可跳。</div>
             </div>
           </div>
         </div>

@@ -90,12 +90,13 @@ const sysCells = computed(() => [
  *   改为并进本卡 → 7 → 8 项（2 列正好 4 行满格，不留空格）。
  *   顺序不按本数组，而是 `ADMIN_MENUS.filter(...)` 跟着菜单顺序走，
  *   所以「智能排课」落在「账号管理」之后（菜单里它在教学资源组末位）。
+ * ★ 2026-12-09 业主口径：课堂巡查页整体删除 ⇒ 快捷入口 8 → 7 项（业主明确"不补，留 7 格"，
+ *   最后一行只 1 张卡，右侧留空是接受的，别自作主张补位）。
  */
 const SHORTCUT_PATHS = [
   '/admin/accounts',
   '/admin/schedule',
   '/admin/analytics',
-  '/admin/patrol',
   '/admin/basicdata',
   '/admin/monitor',
   '/admin/logs',

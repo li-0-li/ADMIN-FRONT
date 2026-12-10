@@ -101,7 +101,7 @@ export type TeachingWeekProbe = 'absent' | 'forbidden' | 'ready';
 const TEACHING_WEEK = '/api/v1/admin/config/teaching-week';
 
 /**
- * 三态探测（判据与 `probePatrolPlans` 一致）：
+ * 三态探测（判据与其它「后端未实现端点」的探测一致）：
  *  - `absent`    现役包没有这个端点 ⇒ 显示缺口提示（当前就是这一态）
  *  - `forbidden` 端点在线但缺 `admin:config:teachingWeekQuery`（sys_menu 3362 未登记/未授权）
  *  - `ready`     拿到 code=0，可渲染表单

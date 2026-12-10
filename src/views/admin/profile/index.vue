@@ -84,7 +84,6 @@ const PERM_DOMAIN: Record<string, string> = {
   profiles: '师生资料',
   basicdata: '基础数据',
   grades: '成绩',
-  patrol: '课堂巡查',
   sessions: '课堂',
   analytics: '学情',
   config: '系统配置',

@@ -1,5 +1,5 @@
 /**
- * 管理端左侧菜单（13 项 / 5 组）
+ * 管理端左侧菜单（12 项 / 5 组）
  * -----------------------------------------------------------------------------
  * 前 10 项口径取自原型 `UI/ui-prototype/assets/shell.js` 里的 MENUS.admin：
  *   标题、图标名（lucide 的 data-lucide 名）与顺序**逐项照抄**，不自行改写。
@@ -12,6 +12,11 @@
  * ★ 2026-11-10：摘「师生资料上传」→ 11 项（会议 #19）；再拆「教师管理 / 学生管理」+「题库 / 知识库」
  *   并摘「课程审核」，最终 14 项（本行口径以「实测数组长度」为准，勿再凭记忆写）
  *   路由侧本就没有 /admin/ai（grep 0 命中），无需动 router。
+ * ★ 2026-12-09 业主口径「课堂巡查页删掉」：菜单摘除该项（13 → 12 项），
+ *   页面目录、api 封装、后端 AdminPatrolController/AdminPatrolPlanController 一并删除。
+ *   「学情与巡查」组因此只剩「全校学情 / 成绩导出」两项，组名沿用（不为此改名，避免动导航结构）。
+ *   权限码 admin:patrol:* 的 sys_menu 清理见后端仓 admin/sql/del-patrol-menu-1209.sql（需运维执行，
+ *   脚本刻意保留 3316 admin:patrol:end「强制结束课堂」，那个接口仍在 AdminSessionController）。
  * 后端目前没有菜单下发接口（整合后端无 /system/menu/getRouters），
  * 所以这是前端的静态菜单源，路由表由它生成。
  *
@@ -53,8 +58,6 @@ export const ADMIN_MENUS: AdminMenuItem[] = [
   //   「某学生某门课某次实验 / 某次实验未提交名单 / 某门课所有老师」等维度）。
   //   放「全校学情」之后：两者都读成绩，但学情是看板（聚合指标），本页是取数（可导出明细）。
   { path: '/admin/grades', title: '成绩导出', icon: 'download', group: '学情与巡查' },
-  { path: '/admin/patrol', title: '课堂巡查', icon: 'list-checks', group: '学情与巡查' },
-
   { path: '/admin/basicdata', title: '基础数据', icon: 'database', group: '系统' },
   { path: '/admin/monitor', title: '系统监控', icon: 'activity', group: '系统' },
   { path: '/admin/logs', title: '系统日志', icon: 'history', group: '系统' },
