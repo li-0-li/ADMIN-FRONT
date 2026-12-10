@@ -1,1 +1,0 @@
-import{L as e,d as t,y as n}from"./runtime-core.esm-bundler-azdK1e92.js";import{t as r}from"./PeopleManager-Crr7gYFa.js";var i=n({__name:`index`,setup(n){return(n,i)=>(e(),t(r,{mode:`student`}))}});export{i as default};

@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "2542be6321eef1ea03e860eda464dc22819e8086",
-  "commitShort": "2542be6",
-  "commitTime": "2026-12-09T14:42:11+08:00",
-  "commitSubject": "build(admin): 重建产物（个人信息页新版式 + 登录设备）",
-  "buildTime": "2026-12-09T08:13:42.983Z",
-  "worktreeDirty": true,
+  "commit": "c8699626fa91c2e3e6b0e4b46448fe167e3c5123",
+  "commitShort": "c869962",
+  "commitTime": "2026-12-10T09:15:49+08:00",
+  "commitSubject": "refactor(admin): 按业主口径删除课堂巡查页（页面 / 接口封装 / 菜单 / 快捷入口）",
+  "buildTime": "2026-12-10T01:19:54.963Z",
+  "worktreeDirty": false,
   "builder": "vite/zk-build-version"
 }
