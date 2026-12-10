@@ -607,6 +607,15 @@ const filtered = computed(() =>
   )
 );
 
+/* ---------- 占用判定用的「有效课次」（2026-12-10）----------
+ * 后端冲突判定明确排除 lesson_status='canceled'（AdminScheduleMapper.xml：停课后该时段教师/教室/班级
+ * 空闲，可以另排）。前端原来只有 fetchSameSlotSiblings 一处排除，其余冲突/占用判定仍把停课当占用 ⇒
+ * 停课之后想在同一格补一节，被前端自己挡住，只能绕「待排池 → 排到本周」。
+ * 另外这里刻意用**未筛选**的 allCells：占用关系与页面筛选无关，按 filtered 判会漏判（筛选生效时
+ * 前端放行、后端报冲突，冲突徽标也少报）。
+ * 渲染仍走 filtered/shownCells —— 停课卡片继续显示（灰标），只是不再占位。 */
+const activeCells = computed(() => allCells.value.filter(c => c.lessonStatus !== 'canceled'));
+
 /* ---------- 冲突本地推导（2026-10-20）：后端 conflict 列从不回填（恒空）⇒ 前端按同款规则推导 ----------
  * 规则与后端编号 60 的三维同查一致：同一节次「同教师 / 同教室 / 同班级」= 冲突（三者都不同的并行合法）。
  * ⚠️ 现役 8080 包（10-26 11:39 构建）仍是二维，同班级这维要等 10-28 换包后两边才对得上；
@@ -626,7 +635,7 @@ const conflictInfo = computed(() => {
     whyOf: (first: ScheduleCell) => string
   ) => {
     const groups = new Map<string, ScheduleCell[]>();
-    for (const c of filtered.value) {
+    for (const c of activeCells.value) {
       if (!c.weekday || !c.periodNo) continue;
       const raw = keyOfCell(c);
       const keys = raw == null ? [] : Array.isArray(raw) ? raw : [raw];
@@ -874,8 +883,7 @@ const autoPickedRoom = ref('');
 function autoPickRoom(weekday: number, periodNo: number, need: number): string {
   if (!classroomsAll.value.length) return '';
   const busy = new Set<string>();
-  for (const c of allCells.value) {
-    if (c.deleted) continue;
+  for (const c of activeCells.value) {
     if (c.weekday !== weekday || c.periodNo !== periodNo) continue;
     if (c.classroomId) busy.add(String(c.classroomId));
   }
@@ -2307,24 +2315,40 @@ function dateOf(weekday: number) {
  * 拉该课程未来 25 周的真实课次，按周计数并压缩成区间（如「第1~16周 2节；第17~18周 1节」），
  * 让"哪些周缺节"一眼可见；补齐方式 = 把待排池签拖到缺节那周的空格。 */
 const weeklyCheck = ref<{ loading: boolean; text: string; uneven: boolean } | null>(null);
+
+/** 分批翻页拉全量课次（2026-12-10）。
+ *  整学期现网已 1164 条，而两处「整学期/25 周」查询固定 pageSize=500 ⇒ 静默截断：
+ *  「每周节数核对」少算、拖动时的「其他周同槽」漏周。这里按 total 收敛翻页（与放回待排弹窗同口径）。 */
+async function fetchAllSchedules(query: ScheduleQuery): Promise<ScheduleCell[]> {
+  const PAGE = 500;
+  const out: ScheduleCell[] = [];
+  for (let p = 1; p <= 40; p++) {
+    const res = await listSchedules({ ...query, page: p, pageSize: PAGE });
+    const chunk = (res?.list ?? []) as ScheduleCell[];
+    out.push(...chunk);
+    const total = Number(res?.total ?? 0);
+    if (chunk.length < PAGE) break;
+    if (total && p * PAGE >= total) break;
+  }
+  return out;
+}
+
 async function loadWeeklyCheck(courseId: string | number) {
   weeklyCheck.value = { loading: true, text: '', uneven: false };
   try {
     // 统计窗口 = 重复排课同款锚定：当前显示周为第 1 周，向后 25 周
     const end = new Date(weekStart.value);
     end.setDate(end.getDate() + 25 * 7 - 1);
-    const res = await listSchedules({
+    const raw = await fetchAllSchedules({
       startDate: fmt(weekStart.value),
       endDate: fmt(end),
-      page: 1,
-      pageSize: 500,
       includeDeleted: true
-    });
+    } as ScheduleQuery);
     if (!weeklyCheck.value?.loading) return; // 弹窗已关或换了课次，丢弃过期结果
     // ★ 适配层：契约 ScheduleCell 无 classTime，但后端实际返回该字段（实测确认）——
     //   页内扩展类型读取，不动 types.ts；字段缺失时降级为"无法按周统计"。
     type RowWithDate = ScheduleCell & { classTime?: string };
-    const rows = ((res?.list ?? []) as RowWithDate[]).filter(c => String(c.courseId) === String(courseId) && !c.deleted);
+    const rows = (raw as RowWithDate[]).filter(c => String(c.courseId) === String(courseId) && !c.deleted);
     const byWeek = new Map<number, number>();
     let sawDate = false;
     for (const c of rows) {
@@ -2631,7 +2655,7 @@ function classBusyAt(cell: ScheduleCell, weekday: number, periodNo: number) {
   // 合班：这条课覆盖多个班，其中**任意一个**班在该格另有课就是冲突（与后端同口径）
   const own = classNamesOf(cell);
   if (!own.length) return false;
-  return filtered.value.some(
+  return activeCells.value.some(
     c =>
       c.scheduleId !== cell.scheduleId &&
       c.weekday === weekday &&
@@ -2646,7 +2670,7 @@ function classBusyAt(cell: ScheduleCell, weekday: number, periodNo: number) {
  */
 function teacherBusyAt(cell: ScheduleCell, weekday: number, periodNo: number) {
   if (cell.teacherId === undefined || cell.teacherId === null) return false;
-  return filtered.value.some(
+  return activeCells.value.some(
     c =>
       c.scheduleId !== cell.scheduleId &&
       c.weekday === weekday &&
@@ -2661,7 +2685,7 @@ function teacherBusyAt(cell: ScheduleCell, weekday: number, periodNo: number) {
  */
 function roomBusyAt(cell: ScheduleCell, weekday: number, periodNo: number) {
   if (cell.classroomId === undefined || cell.classroomId === null) return false;
-  return filtered.value.some(
+  return activeCells.value.some(
     c =>
       c.scheduleId !== cell.scheduleId &&
       c.weekday === weekday &&
@@ -2971,22 +2995,32 @@ const undoHistory = computed(() =>
 /** 单条逆向动作的结果：ok=整步撤成；partial=批量里有条目失败（已撤的算数）；failed=整步没撤成 */
 type UndoStep = { state: 'ok' | 'partial' | 'failed'; failed: number; total: number };
 async function applyUndoEntry(entry: UndoAction): Promise<UndoStep> {
+  /** 后端「拒绝执行」也是 200：conflict=true（不落库）/ removed=false（本来就不存在）。
+   *  ★ 2026-12-10：原来只 catch 异常，被拒也当成功 —— 会弹「已撤回」并把这条从撤销栈里弹掉。 */
+  const rejected = (res?: { conflict?: boolean; removed?: boolean; scheduleId?: string | number | null } | null) =>
+    !res || res.conflict === true || res.removed === false || (res.scheduleId !== undefined && !res.scheduleId);
   try {
-    if (entry.kind === 'move' || entry.kind === 'edit') await moveSchedule(entry.scheduleId, entry.prev);
-    else if (entry.kind === 'swap') await swapSchedules({ fromScheduleId: entry.fromScheduleId, toScheduleId: entry.toScheduleId });
-    else if (entry.kind === 'putback') await createSchedule(entry.restore);
-    else if (entry.kind === 'batchCreate') {
+    if (entry.kind === 'move' || entry.kind === 'edit') {
+      if (rejected(await moveSchedule(entry.scheduleId, entry.prev))) return { state: 'failed', failed: 1, total: 1 };
+    } else if (entry.kind === 'swap') {
+      if (rejected(await swapSchedules({ fromScheduleId: entry.fromScheduleId, toScheduleId: entry.toScheduleId })))
+        return { state: 'failed', failed: 1, total: 1 };
+    } else if (entry.kind === 'putback') {
+      if (rejected(await createSchedule(entry.restore))) return { state: 'failed', failed: 1, total: 1 };
+    } else if (entry.kind === 'batchCreate') {
       // 批量撤回：逐条放回待排；个别失败不中断（已撤的撤了，失败的提示后可重试或手动处理）
       let failed = 0;
       for (const id of entry.scheduleIds) {
         try {
-          await deleteSchedule(id);
+          if (rejected(await deleteSchedule(id))) failed++;
         } catch {
           failed++;
         }
       }
       if (failed) return { state: 'partial', failed, total: entry.scheduleIds.length };
-    } else await deleteSchedule(entry.scheduleId);
+    } else {
+      if (rejected(await deleteSchedule(entry.scheduleId))) return { state: 'failed', failed: 1, total: 1 };
+    }
     return { state: 'ok', failed: 0, total: 0 };
   } catch {
     /* 请求层已弹提示；撤回失败保留记录，可再点重试 */
@@ -3052,13 +3086,11 @@ async function undoToStep(depth: number) {
 async function fetchSameSlotSiblings(cell: ScheduleCell): Promise<ScheduleCell[]> {
   const info = currentTermInfo.value;
   if (!info?.startDate || !info?.endDate) return [];
-  const res = await listSchedules({
+  const rows = await fetchAllSchedules({
     startDate: String(info.startDate).slice(0, 10),
     endDate: String(info.endDate).slice(0, 10),
-    termId: String(currentTermId.value || info.termId || ''),
-    pageSize: 500
+    termId: String(currentTermId.value || info.termId || '')
   } as ScheduleQuery);
-  const rows: ScheduleCell[] = res?.list ?? [];
   return rows.filter(
     x =>
       !x.deleted &&
@@ -4331,8 +4363,7 @@ function onCreateOpened() {
 function autoAssignPeriods(): Array<{ weekday: number; periodNo: number }> | null {
   const wanted = buildRepeatSlots().map(s => s.weekday);
   const occupied = new Set<string>();
-  for (const c of allCells.value) {
-    if (c.deleted) continue;
+  for (const c of activeCells.value) {
     const sameTeacher = form.teacherId && String(c.teacherId ?? '') === String(form.teacherId);
     const sameClazz = form.clazzName.trim() && c.clazzName === form.clazzName.trim();
     const sameRoom = form.classroomId && String(c.classroomId ?? '') === String(form.classroomId);
@@ -5985,7 +6016,8 @@ async function runReturn() {
       const i = cursor++;
       try {
         const r = await deleteSchedule(ids[i]);
-        if (r && r.removed === false) failed++;
+        // r 为空（响应体缺失）也按失败计：放回是否有 404/false 是唯一可信判据
+        if (!r || r.removed === false) failed++;
       } catch {
         failed++;
       }
@@ -6897,10 +6929,11 @@ watch(
         <!-- 2026-11-11 恢复可改（录音 A2）：原先「教师 = 提交三重认证的老师，弹窗内不可改」，
              正是注释里写的失效条件「产品将来允许代课/换教师」被触发了。
              后端 moveSchedule 的 ScheduleUpdateBo 本就支持传 teacherId 换教师。 -->
+        <!-- ★ 2026-12-10：去掉 clearable。后端 ScheduleUpdateBo 的语义是「null=沿用原值」，
+             清空发过去等于没改，但页面会提示「课次已调整」—— 静默失败。要换人只能选另一个教师。 -->
         <el-select
           v-model="editForm.teacherId"
           placeholder="未指定教师"
-          clearable
           filterable
           style="flex: 1; min-width: 0"
         >
@@ -6913,7 +6946,6 @@ watch(
           <el-select
             v-model="editForm.classroomId"
             placeholder="未指定教室"
-            clearable
             filterable
             style="width: 100%"
           >
