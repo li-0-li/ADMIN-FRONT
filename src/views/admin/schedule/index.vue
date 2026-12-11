@@ -3496,7 +3496,7 @@ function openDetail(cell: ScheduleCell) {
 /* ---------- 课次调整（批次6 B-10，后端 1a3682b5）----------
  * 停课 canceled：行保留、课表标灰+「停课」标，冲突检测让位（该时段教师/教室/班级空闲可另排）；
  * 补课 makeup：补出来的课次标「补课」；恢复正常：后端清空代课与原因。
- * 代课教师与状态独立保存（可与 normal 组合=只换人上课）。 */
+ * 2026-12-11：代课功能已下线，本表单只保留 lessonStatus/adjustReason（substituteTeacherId 字段保留但不再使用）。 */
 const lessonSaving = ref(false);
 const lessonForm = reactive({
   lessonStatus: 'normal' as 'normal' | 'canceled' | 'makeup',
@@ -6890,7 +6890,7 @@ watch(
         <span class="detail-k">专业</span>
         <!-- 2026-12-11（业主口径）：专业/班级/教师 只读，教室可改。
              专业与班级是排课时的归属，改了会让同一门课在不同周挂不同班，课表/考勤/成绩口径全乱；
-             教师只读 —— 临时换人上课用下方「代课教师」，那是"这一节谁上"，不改课程归属教师。 -->
+             教师只读 —— 临时换人本期不做（代课功能已下线，见下方课次状态注释）。 -->
         <span>{{ editForm.major || '—' }}</span>
       </div>
       <div class="detail-row">
