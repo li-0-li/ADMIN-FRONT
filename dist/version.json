@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "3c470627ef99425eb635ac72cb60e95cce8db69a",
-  "commitShort": "3c47062",
-  "commitTime": "2026-12-10T13:25:32+08:00",
-  "commitSubject": "build(admin): 重建产物（排课缺陷修复，version 指向 870607a）",
-  "buildTime": "2026-12-11T03:19:33.669Z",
+  "commit": "057ac96dbb6677837aa0815178a28e8ffcd4955c",
+  "commitShort": "057ac96",
+  "commitTime": "2026-12-11T12:16:40+08:00",
+  "commitSubject": "fix(admin): 调整课次弹窗教师显示姓名而非 id",
+  "buildTime": "2026-12-11T05:59:34.253Z",
   "worktreeDirty": true,
   "builder": "vite/zk-build-version"
 }
