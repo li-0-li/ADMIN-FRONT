@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "fc719bd36f21c56dbbce30e8d900c41abc997f95",
-  "commitShort": "fc719bd",
-  "commitTime": "2026-12-11T15:04:49+08:00",
-  "commitSubject": "fix(admin): 登录成功后兜底跳转，避免旧 chunk 导致停在登录页",
-  "buildTime": "2026-12-11T07:11:25.642Z",
+  "commit": "bf0d108933647eeea50fb0e15606b4f63aebf74c",
+  "commitShort": "bf0d108",
+  "commitTime": "2026-12-11T15:12:19+08:00",
+  "commitSubject": "style(admin): 优化系统状态监控页布局与日志块",
+  "buildTime": "2026-12-11T07:17:06.195Z",
   "worktreeDirty": true,
   "builder": "vite/zk-build-version"
 }

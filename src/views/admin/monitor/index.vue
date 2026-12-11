@@ -840,6 +840,14 @@ const trendHint = computed(() => {
               <span class="k">CPU 核心</span>
               <b class="small">{{ coreCount == null ? '—' : `${coreCount} 核` }}</b>
             </div>
+            <div class="pf-row">
+              <span class="k">监测状态</span>
+              <b class="small">{{ failed ? '异常' : '正常' }}</b>
+            </div>
+            <div class="pf-row">
+              <span class="k">趋势采样</span>
+              <b class="small">{{ trendSampled }} / {{ TREND_MAX }} 点</b>
+            </div>
             <div class="pf-row last">
               <span class="k">JVM 堆</span>
               <b class="small">{{ memText }}</b>
@@ -989,7 +997,14 @@ const trendHint = computed(() => {
 
 .split {
   grid-template-columns: minmax(0, 1.45fr) minmax(330px, 1fr);
-  align-items: start;
+  align-items: stretch;
+}
+/* 右栏最后一张卡吃掉剩余高度，两栏底边对齐 */
+.split > .stack {
+  height: 100%;
+}
+.split .run-card {
+  flex: 1;
 }
 
 /* ---- 服务器负载行（原型 .load-row）---- */
@@ -1036,18 +1051,20 @@ const trendHint = computed(() => {
   margin-bottom: 6px;
 }
 .trend-svg {
+  display: block;
   width: 100%;
   height: auto;
 }
-/* 采样不足 2 点时给紧凑空态，不再用整块空坐标轴把卡片撑高 */
+/* 空态与折线图共用同一个 480:170 画布比例：采样到 2 点切换成 SVG 时
+   高度不变，左栏不会突然往下长一截、把两栏底部错开 */
 .trend-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 148px;
-  margin-top: 4px;
+  width: 100%;
+  aspect-ratio: 480 / 170;
   border-radius: 10px;
   background: var(--bg-soft);
   color: var(--ink-400);
