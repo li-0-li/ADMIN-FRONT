@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import ZkIcon from '@/components/ZkIcon.vue';
+import { docPreviewErrorText, renderDocxOrConvert } from '@/utils/docPreview';
 
 /**
  * 资源预览页（对应原型 pc/resource-preview.html）。
@@ -111,6 +112,11 @@ const renderKind = computed(() => {
   if (ct.startsWith('image/')) return 'image';
   if (ct.includes('pdf')) return 'pdf';
   if (ct.startsWith('text/')) return 'text';
+  // ★ 2026-12-11：Word 走 docx-preview 内联渲染；旧版 .doc 的 OLE2 魔数不符时
+  //   由 renderDocxOrConvert 请后端转成 OOXML 再渲染，不再一律「请下载」。
+  if (ct.includes('wordprocessingml') || ct.includes('msword')) return 'docx';
+  const ext = (downloadName.value.split('.').pop() || '').toLowerCase();
+  if (ext === 'doc' || ext === 'docx') return 'docx';
   return 'unsupported';
 });
 
@@ -118,7 +124,6 @@ const renderKind = computed(() => {
 const unsupportedHint = computed(() => {
   const ext = (downloadName.value.split('.').pop() || '').toLowerCase();
   if (ext === 'xlsx' || ext === 'xls') return 'Excel 工作簿（.xlsx/.xls）浏览器不能内联渲染，请下载后用 Excel / WPS 打开。';
-  if (ext === 'docx' || ext === 'doc') return 'Word 文档（.docx/.doc）浏览器不能内联渲染，请下载后打开。';
   if (!ext) return `该格式（${contentType.value || '未知'}）不支持在浏览器内预览。`;
   return `该格式（.${ext}）不支持在浏览器内预览，请下载后打开。`;
 });
@@ -136,6 +141,40 @@ const failReason = computed(() => {
   if (httpStatus.value === 404) return '后端未找到该文件。';
   return m;
 });
+
+/* ---------------- Word 内联渲染 ---------------- */
+
+const docxHost = ref<HTMLElement | null>(null);
+const docxBusy = ref(false);
+const docxError = ref('');
+
+/** 取字节渲染；旧版 .doc 由 renderDocxOrConvert 内部请后端转 OOXML 再渲染 */
+async function loadDocx() {
+  if (!docxHost.value || !absoluteUrl.value) return;
+  docxBusy.value = true;
+  docxError.value = '';
+  try {
+    const res = await fetch(absoluteUrl.value, { headers: { Accept: '*/*' } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = await res.arrayBuffer();
+    await renderDocxOrConvert(buf, docxHost.value, rawUrl.value);
+  } catch (e) {
+    docxError.value = docPreviewErrorText(e);
+  } finally {
+    docxBusy.value = false;
+  }
+}
+
+// 探测拿到真实 Content-Type 之后才判定是 Word；容器挂载完成再渲染
+watch(
+  () => `${renderKind.value}|${absoluteUrl.value}`,
+  async () => {
+    if (renderKind.value !== 'docx') return;
+    await nextTick();
+    void loadDocx();
+  },
+  { immediate: true }
+);
 
 /* ---------------- 操作 ---------------- */
 
@@ -206,6 +245,18 @@ watch(() => route.query.url, () => runProbe());
         <img v-else-if="renderKind === 'image'" class="rp-media" :src="absoluteUrl" :alt="title" />
         <iframe v-else-if="renderKind === 'pdf'" class="rp-media rp-frame" :src="absoluteUrl" :title="title" />
         <pre v-else-if="renderKind === 'text'" class="rp-media rp-text">{{ textBody }}</pre>
+        <!-- Word：docx-preview 渲染；旧版 .doc 由后端转 OOXML 后同链路渲染 -->
+        <div v-else-if="renderKind === 'docx'" class="rp-docx-wrap">
+          <div v-if="docxError" class="card card-pad">
+            <div class="rp-fail-title">{{ title }}</div>
+            <div class="small" style="color: var(--ink-600); margin-top: 6px">{{ docxError }}</div>
+            <div class="row mt16" style="justify-content: flex-end">
+              <button class="btn btn-primary" @click="download"><ZkIcon name="download" :size="14" />下载文件</button>
+            </div>
+          </div>
+          <div v-show="!docxError" ref="docxHost" class="rp-media rp-docx" />
+          <div v-if="docxBusy" class="muted small mt8">正在渲染文档…</div>
+        </div>
 
         <!-- 浏览器放不了的格式：不摆空白 iframe，直接给下载 -->
         <div v-else class="card card-pad">
@@ -359,6 +410,16 @@ watch(() => route.query.url, () => runProbe());
   white-space: pre-wrap;
   word-break: break-all;
   max-height: 620px;
+}
+
+.rp-docx-wrap {
+  display: block;
+}
+
+.rp-docx {
+  padding: 24px 28px;
+  max-height: 620px;
+  overflow: auto;
 }
 
 .rp-fail-title {
