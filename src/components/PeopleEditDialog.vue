@@ -473,8 +473,9 @@ async function submit() {
               </template>
             </el-select>
           </el-form-item>
-          <div v-if="clazzMismatch" class="hint-cell full warn">
-            学院与当前班级所属院系不一致，保存会被拦下：请改选本学院的班级，或把学院改回原院系。
+          <div class="hint-cell full" :class="{ warn: clazzMismatch }">
+            <template v-if="clazzMismatch">学院与当前班级所属院系不一致，保存会被拦下：请改选本学院的班级，或把学院改回原院系。</template>
+            <template v-else>选班级会自动带出班级所属学院；学院与班级须同属一个院系。学校 / 专业由班级自动推导，本期不支持把学生改成「无班级」。</template>
           </div>
         </template>
 
@@ -506,8 +507,8 @@ async function submit() {
         </el-select>
       </el-form-item>
       <div v-if="isTeacher && canEditCaps" class="cap-hint">
-        勾选即新增资格，取消勾选即<strong>撤销</strong>（保存时会二次确认）；
-        <span class="warn">撤销后无法再加回来，非必要别取消。</span>
+        勾选即新增资格，取消勾选即<strong>撤销</strong>（保存时会二次确认）。资格是智能排课挑选教师的依据；
+        <span class="warn">撤销后当前后端无法再加回来，非必要别取消。</span>
       </div>
       <div v-else-if="isTeacher" class="cap-hint muted">无「可授课程」维护权限，本次只改基本信息。</div>
     </el-form>

@@ -14,7 +14,7 @@
  *   路由侧本就没有 /admin/ai（grep 0 命中），无需动 router。
  * ★ 2026-12-09 业主口径「课堂巡查页删掉」：菜单摘除该项（13 → 12 项），
  *   页面目录、api 封装、后端 AdminPatrolController/AdminPatrolPlanController 一并删除。
- *   「学情与巡查」组因此只剩「全校学情 / 成绩导出」两项，组名改为「学情分析」。
+ *   「学情与巡查」组因此只剩「全校学情 / 成绩导出」两项，组名沿用（不为此改名，避免动导航结构）。
  *   权限码 admin:patrol:* 的 sys_menu 清理见后端仓 admin/sql/del-patrol-menu-1209.sql（需运维执行，
  *   脚本刻意保留 3316 admin:patrol:end「强制结束课堂」，那个接口仍在 AdminSessionController）。
  * 后端目前没有菜单下发接口（整合后端无 /system/menu/getRouters），
@@ -53,11 +53,11 @@ export const ADMIN_MENUS: AdminMenuItem[] = [
   // ★ 2026-11-30 业主口径：「知识库管理」页面不要了 —— 菜单项摘除（页面与 api 一并删除）。
   { path: '/admin/schedule', title: '智能排课', icon: 'calendar-days', group: '教学资源' },
 
-  { path: '/admin/analytics', title: '全校学情', icon: 'bar-chart-3', group: '学情分析' },
+  { path: '/admin/analytics', title: '全校学情', icon: 'bar-chart-3', group: '学情与巡查' },
   // ★ 2026-11-24：成绩导出独立成页（业主口径：成绩导出是后台核心重点，要覆盖
   //   「某学生某门课某次实验 / 某次实验未提交名单 / 某门课所有老师」等维度）。
   //   放「全校学情」之后：两者都读成绩，但学情是看板（聚合指标），本页是取数（可导出明细）。
-  { path: '/admin/grades', title: '成绩导出', icon: 'download', group: '学情分析' },
+  { path: '/admin/grades', title: '成绩导出', icon: 'download', group: '学情与巡查' },
   { path: '/admin/basicdata', title: '基础数据', icon: 'database', group: '系统' },
   { path: '/admin/monitor', title: '系统监控', icon: 'activity', group: '系统' },
   { path: '/admin/logs', title: '系统日志', icon: 'history', group: '系统' },

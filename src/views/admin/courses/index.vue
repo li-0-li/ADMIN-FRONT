@@ -409,6 +409,12 @@ async function openSchedCfg(o: AdminOfferingVo) {
   schedCfgClassSnapshot.value = [...ids];
 }
 
+/** 当前编辑的这条配置库里存的周跨度（用于提示「保存后会按学时改成几周」） */
+const schedCfgStoredWeeks = computed(() => {
+  const o = (detailData.value?.offerings ?? []).find((x) => x.offeringId === schedCfgId.value);
+  return o?.weekCount ?? null;
+});
+
 async function saveSchedCfg(o: AdminOfferingVo) {
   const { hours, periods, weekTo, spanWeeks } = schedCfgPreview.value;
   const weekFrom = schedCfgForm.weekFrom;
@@ -1321,7 +1327,7 @@ onMounted(async () => {
     <div v-if="canAdd" class="actions">
       <button
         class="btn btn-primary"
-        title="新建课程"
+        title="新建基础课程：第 1 步填基础信息，第 2 步配置开课"
         @click="openCreate"
       >
         <ZkIcon name="plus" :size="16" />新建课程
@@ -1371,7 +1377,7 @@ onMounted(async () => {
         <div class="view-set">
           <div class="col-set-title">筛选视图</div>
           <div v-if="!savedViews.length" class="small muted" style="padding: 6px 0">
-            还没有保存的视图。
+            还没有保存的视图。设好筛选条件后点下面按钮存下来。
           </div>
           <div v-for="v in savedViews" :key="v.id" class="view-row">
             <a class="view-name" href="javascript:void(0)" @click="applyView(v)">{{ v.name }}</a>
@@ -1575,7 +1581,7 @@ onMounted(async () => {
             <span
               v-if="!(Number(row.offeringCount) > 0)"
               class="muted small"
-              title="该课程尚未配置，先去「课程配置」"
+              title="该课程还没有配置学期/教师/班级，先去「课程配置」完成配置才能排课"
               >—</span
             >
             <span v-else-if="scheduledCount(row) === null" class="muted small">—</span>
@@ -1628,7 +1634,7 @@ onMounted(async () => {
           <div class="empty-block">
             <ZkIcon name="book-open" :size="26" />
             <div class="empty-title">{{ loadError ? '数据未取到' : hasFilter ? '当前筛选条件下没有课程' : '还没有课程' }}</div>
-            <div v-if="!loadError && !hasFilter" class="small muted">点右上角「新建课程」创建。</div>
+            <div v-if="!loadError && !hasFilter" class="small muted">点右上角「新建课程」创建第一门基础课程。</div>
             <div class="empty-actions">
               <el-button v-if="loadError" size="small" @click="fetchList">
                 <ZkIcon name="refresh-cw" :size="14" style="margin-right: 4px" />重新加载
@@ -1729,7 +1735,7 @@ onMounted(async () => {
             <span v-if="!(detailData?.offerings ?? []).length" class="badge badge-neutral">未配置</span>
             <span v-else-if="drawerConfigured" class="badge badge-success">已配置</span>
             <!-- 有配置但不完整（缺教师/节奏/必修缺班级）：仍按未配置引导补全（2026-11-16 业主口径） -->
-            <el-tooltip v-else-if="canOffer" content="配置不完整，点「编辑教学班」补全" placement="top">
+            <el-tooltip v-else-if="canOffer" content="配置不完整（缺教师/节奏或必修缺班级），点该条配置下方的「编辑教学班」补全" placement="top">
               <button type="button" class="badge badge-neutral badge-action" @click.stop="openOfferFor({ courseId: detailCourse.courseId, courseName: detailCourse.courseName, hours: detailData?.hours ?? detailCourse.hours ?? null })">
                 未配置<ZkIcon name="chevron-right" :size="11" />
               </button>
@@ -1773,6 +1779,12 @@ onMounted(async () => {
           <span v-else class="small" style="margin-left: 8px; color: var(--el-color-warning)">配置未完成：缺教师 / 节奏{{ isElectiveType(detailCourse?.courseType) ? '' : ' / 必修缺班级' }}</span>
         </div>
         <div v-loading="detailOfferLoading">
+          <!-- 多教学班说明（2026-11-23）：一门课两位老师各带一个班时，这里是两条配置。
+               必须写明「排课时各排一套」，否则管理员会以为一门课只会排一份课次。 -->
+          <div v-if="(detailData?.offerings ?? []).length > 1" class="small muted" style="margin-bottom: 8px">
+            本条课程有 {{ (detailData?.offerings ?? []).length }} 个教学班（每条 = 一位教师 + 一组班级，节奏各自独立）：
+            排课时按教学班各排一套课次。
+          </div>
           <div v-if="(detailData?.offerings ?? []).length" class="stack" style="gap: 8px">
             <div v-for="o in detailData?.offerings" :key="o.offeringId" class="material-row offering-row">
               <ZkIcon name="calendar" :size="15" />
@@ -1903,14 +1915,23 @@ onMounted(async () => {
                     "
                   >
                     <template v-if="schedCfgPreview.periods !== null">
-                      {{ schedCfgPreview.hours }} 学时 = <b>{{ schedCfgPreview.periods }}</b> 节次（1 节次 = 2 学时）；每周
-                      {{ schedCfgPreview.perWeek }} 节 ⇒ 第 {{ schedCfgPreview.from }}~{{ schedCfgPreview.weekTo }} 周，共
-                      {{ schedCfgPreview.spanWeeks }} 教学周。<template v-if="schedCfgPreview.shortfall > 0"
+                      {{ schedCfgPreview.hours }} 学时 = <b>{{ schedCfgPreview.periods }}</b> 节次（1 节次 08:00–09:50 = 2 学时）；每周
+                      {{ schedCfgPreview.perWeek }} 节<template v-if="schedCfgPreview.hasParity"
+                        >（单周 {{ schedCfgPreview.oddSlots }} 节 / 双周 {{ schedCfgPreview.evenSlots }} 节）</template
+                      >
+                      ⇒ 第 {{ schedCfgPreview.from }}~{{ schedCfgPreview.weekTo }} 周，共 {{ schedCfgPreview.spanWeeks }} 教学周。<template
+                        v-if="schedCfgPreview.shortfall > 0"
                         >排到本学期第 {{ termWeekMax }} 周只上得完 {{ schedCfgPreview.capacity }} 节次，还差
                         {{ schedCfgPreview.shortfall }} 节次：请提高每周节次，或把某几节改成「每周」。</template
+                      ><template
+                        v-if="schedCfgStoredWeeks !== null && schedCfgStoredWeeks !== schedCfgPreview.spanWeeks"
+                        >（当前配置存的是 {{ schedCfgStoredWeeks }} 教学周，保存后改为 {{ schedCfgPreview.spanWeeks }} 周）</template
                       >
                     </template>
                     <template v-else>请填写该配置的总学时，节次数与结束周会自动算出。</template>
+                  </div>
+                  <div class="small muted" style="margin-top: 4px">
+                    节次数 = 总学时 ÷ 2。结束周按每一节的实际上课周<b>逐周累加</b>算出：全「每周」时就是起始周 + 节次数 ÷ 每周节次 − 1；有单/双周时按真实上课周数算（例：48 学时、每周 2 节、第 2 节只上单周 ⇒ 24 节次铺满 16 周）。保存后自动排课按此节奏执行，重复排课幂等补差额。
                   </div>
                 </div>
               </div>
@@ -1942,7 +1963,7 @@ onMounted(async () => {
             </div>
           </div>
           <div v-else-if="!detailOfferLoading" class="small muted">
-            该课程还没有配置。
+            该课程还没有配置（只建了基础课程）。点上方「新增配置」为它指定学期、授课教师与班级。
           </div>
         </div>
       </div>

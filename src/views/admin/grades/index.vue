@@ -605,7 +605,7 @@ onUnmounted(() => {
       <button
         class="btn btn-primary"
         :disabled="!canQuery || !result || exporting || !canExportPerm"
-        :title="!result ? '先查询再导出' : ''"
+        :title="!result ? '先查询出结果，再选择要导出的列' : ''"
         @click="openExport"
       >
         <ZkIcon name="download" :size="16" style="margin-right: 4px" />
@@ -617,7 +617,7 @@ onUnmounted(() => {
   <div class="grade-body">
     <div v-if="!canExportPerm" class="gap-warn small">
       <ZkIcon name="alert-triangle" :size="14" style="vertical-align: -2px; margin-right: 6px" />
-      当前账号没有「成绩导出」权限（admin:grade:export），请联系管理员授权。
+      当前账号没有「成绩导出」权限（admin:grade:export），页面可浏览，查询与导出需授权；请联系管理员在角色里授权。
     </div>
     <!-- 导出类型：只列类型名，一行是什么放在结果区标题下（选中后就看得见，不必先读六行小字） -->
     <div class="card card-pad">
@@ -806,7 +806,8 @@ onUnmounted(() => {
 
       <div v-if="unassignedCount > 0" class="gap-warn small" style="margin-bottom: 10px">
         <ZkIcon name="alert-triangle" :size="14" style="vertical-align: -2px; margin-right: 6px" />
-        有 {{ unassignedCount }} 处未匹配到教学班，教师列留空。
+        当前结果有 {{ unassignedCount }} 处没匹配到教学班（明细类数据集按行计，同一学生会重复计入）：开课配置的「目标班级」
+        没覆盖这些学生，教师列只能留空。请到「课程总览 → 编辑教学班」把缺失的班级补上，再重新导出。
       </div>
 
       <!-- 勾选裁剪后列会变少：说清是被裁了，不是数据没了，并留一键还原 -->
@@ -839,7 +840,7 @@ onUnmounted(() => {
 
       <div v-else-if="result" class="empty-state" style="padding: 28px 0">
         <div class="small muted">
-          当前条件下没有数据。
+          当前条件下没有数据。可以换一个任务、放宽状态，或确认这门课的学生是否已选课、任务是否已发布。
         </div>
         <div
           v-if="query.status !== 'all' || query.taskId || query.classId || query.keyword || query.dateRange?.length"
@@ -867,6 +868,7 @@ onUnmounted(() => {
           layout="total, sizes, prev, pager, next"
           background
         />
+        <span class="small muted">预览只翻页展示；导出始终是全部 {{ result.total }} 行</span>
       </div>
     </div>
   </div>
@@ -883,13 +885,14 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="small muted" style="margin-top: 8px">
-        共 <b>{{ result?.total ?? 0 }}</b> 行。
+        共 <b>{{ result?.total ?? 0 }}</b> 行；文件含「数据」「导出条件」两个 sheet，条件页会记录本次筛选与导出人。
       </div>
     </div>
 
     <div class="dlg-block">
       <div class="dlg-title">
         导出列
+        <span class="small muted" style="font-weight: 400; margin-left: 8px">不勾只是不写进文件，行数不变</span>
         <span class="col-ops">
           <button class="btn btn-outline btn-sm" @click="selectAllColumns">全选</button>
           <button class="btn btn-outline btn-sm" @click="invertColumns">反选</button>

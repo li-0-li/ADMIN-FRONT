@@ -487,6 +487,8 @@ const form = reactive<{ username: string; nickName: string; email: string; phone
 const formRef = ref<FormInstance>();
 /** 编辑超管时锁死角色下拉（双保险：行按钮已禁用，弹窗内再兜一层） */
 const editingAdmin = computed(() => formMode.value === 'edit' && form.userId === SUPER_ADMIN_ID);
+/** 编辑的行原本未入院系 —— 下拉要显式说出来，否则空下拉会被读成「候选没加载出来」 */
+const deptWasEmpty = computed(() => formMode.value === 'edit' && form.deptId == null);
 /** 学生/教师：登录账号 == 学号/工号（后端强校验），表单只留一个输入框 */
 const isStuOrTea = computed(() => form.role === 'student' || form.role === 'teacher');
 
@@ -620,111 +622,38 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-/* ---------------- 导出弹窗：先筛选要导出的账号，再导出 ---------------- */
-const exportVisible = ref(false);
-const exportForm = reactive({
-  keyword: '',
-  roleKey: '',
-  status: '',
-  deptId: undefined as string | undefined,
-  majorId: undefined as string | undefined,
-  clazzId: undefined as string | undefined
-});
-const exportCount = ref<number | null>(null);
-const exportRows = ref<AdminUserVo[]>([]);
-const exportCounting = ref(false);
-let exportCountTimer: number | undefined;
-
-/** 导出按钮入参：只带有效筛选项 */
-function exportParams() {
-  return {
-    keyword: exportForm.keyword.trim() || undefined,
-    roleKey: exportForm.roleKey || undefined,
-    status: exportForm.status || undefined,
-    deptId: exportForm.deptId,
-    majorId: exportForm.majorId,
-    clazzId: exportForm.clazzId
-  };
-}
-
-function scheduleExportCount(delay = 250) {
-  if (exportCountTimer) window.clearTimeout(exportCountTimer);
-  exportCountTimer = window.setTimeout(countExport, delay);
-}
-
-async function countExport() {
-  exportCounting.value = true;
-  try {
-    const res = await listUsers({ page: 1, pageSize: 8, ...exportParams() });
-    exportCount.value = res?.total ?? 0;
-    exportRows.value = res?.list ?? [];
-  } catch {
-    exportCount.value = null;
-    exportRows.value = [];
-  } finally {
-    exportCounting.value = false;
-  }
-}
-
-function openExport() {
-  exportForm.keyword = query.keyword;
-  exportForm.roleKey = query.roleKey;
-  exportForm.status = query.status;
-  exportForm.deptId = query.deptId;
-  exportForm.majorId = query.majorId;
-  exportForm.clazzId = query.clazzId;
-  exportVisible.value = true;
-  loadAdvOptions('major');
-  loadAdvOptions('clazz');
-  scheduleExportCount(0);
-}
-
-function onExportDeptChange() {
-  exportForm.majorId = undefined;
-  exportForm.clazzId = undefined;
-}
-
-function onExportMajorChange() {
-  exportForm.clazzId = undefined;
-}
-
-const exportMajorChoices = computed(() =>
-  exportForm.deptId
-    ? majorOptions.value.filter(m => String(m.deptId ?? '') === String(exportForm.deptId))
-    : majorOptions.value
-);
-const exportClazzChoices = computed(() =>
-  exportForm.majorId
-    ? clazzOptions.value.filter(c => String(c.majorId ?? '') === String(exportForm.majorId))
-    : clazzOptions.value
-);
-
-watch(
-  () => [exportForm.keyword, exportForm.roleKey, exportForm.status, exportForm.deptId, exportForm.majorId, exportForm.clazzId],
-  () => scheduleExportCount()
-);
-
-async function doExport() {
-  if (exporting.value) return;
-  const hit = exportCount.value ?? 0;
-  if (!hit) {
-    ElMessage.info('没有可导出的账号');
-    return;
-  }
+async function onExport() {
   exporting.value = true;
   try {
-    const blob = await exportUsers(exportParams());
+    // 关键词输入框实时绑定 query，用户可能只敲了字没点「搜索」。
+    // 先按当前筛选查一次：既保证「屏幕所见 = 实际所导」，又拿到准确的命中条数用于截断提示（传 true 保留勾选）。
+    await fetchList(true);
+    const hit = total.value;
+    if (!hit) {
+      ElMessage.info('当前筛选条件下没有可导出的账号');
+      return;
+    }
+    // 导出与列表同一套筛选（后端复用 UserQueryBo），否则页面筛完导出的行数对不上眼前所见。
+    // ★ 导出是显式挑字段不是整体透传 ⇒ 新增筛选维度必须同步补这里（11-02 实证：漏补时
+    //    命中数预检走 fetchList 带了 clazzId，导出却没带，会出现「预检 3 条、导出 50 条」的错位）。
+    const blob = await exportUsers({
+      keyword: query.keyword || undefined,
+      roleKey: query.roleKey || undefined,
+      status: query.status || undefined,
+      deptId: query.deptId,
+      majorId: query.majorId,
+      clazzId: query.clazzId
+    });
     saveBlob(blob, `账号数据_${new Date().toISOString().slice(0, 10)}.xlsx`);
     if (hit > EXPORT_MAX_ROWS) {
       ElMessage.warning(
-        `命中 ${hit} 条，单次最多导出 ${EXPORT_MAX_ROWS} 条，未导出 ${hit - EXPORT_MAX_ROWS} 条。`
+        `本次筛选命中 ${hit} 条，单次最多导出 ${EXPORT_MAX_ROWS} 条，未导出 ${hit - EXPORT_MAX_ROWS} 条。请缩小筛选范围后分次导出。`
       );
     } else {
-      ElMessage.success(`已导出 ${hit} 条`);
+      ElMessage.success(`导出完成：本次筛选共 ${hit} 条已全部导出`);
     }
-    exportVisible.value = false;
   } catch {
-    /* 接口层已提示 */
+    /* fetchList / exportUsers 任一失败，接口层已提示 */
   } finally {
     exporting.value = false;
   }
@@ -1101,11 +1030,12 @@ async function openFootprint(row: AdminUserVo) {
       <a
         class="btn btn-outline"
         href="javascript:void(0)"
+        :title="`导出按当前筛选（关键词 / 角色 / 状态 / 学校 / 院系 / 专业 / 班级）取，单次最多 ${EXPORT_MAX_ROWS} 条；命中更多时只导前 ${EXPORT_MAX_ROWS} 条，导出后会写明少导了多少。`"
         :aria-busy="exporting"
         style="min-width: 96px; justify-content: center"
-        @click="openExport"
+        @click="exporting ? undefined : onExport()"
       >
-        <ZkIcon name="download" :size="16" />导出
+        <ZkIcon name="download" :size="16" />{{ exporting ? '导出中…' : '导出' }}
       </a>
       <a class="btn btn-outline" href="javascript:void(0)" @click="$router.push('/admin/roles')">
         <ZkIcon name="shield-check" :size="16" />角色管理
@@ -1164,7 +1094,7 @@ async function openFootprint(row: AdminUserVo) {
             <!-- 只在取不到候选时出现：静默空下拉会被读成「库里没院系」，这是 1022-P2-1 同类的隐形缺陷，必须说清 -->
             <template v-if="deptLoadFailed" #footer>
               <div class="small muted dept-foot-tip">
-                院系候选取不到，可改用关键词搜索定位账号。
+                院系候选取不到（可能未授权 system:dept:list，或该学校根下没有院系节点）；可改用关键词搜索定位账号。
               </div>
             </template>
           </el-select>
@@ -1325,7 +1255,7 @@ async function openFootprint(row: AdminUserVo) {
           <ZkIcon name="users" :size="26" />
           <div class="empty-title">{{ loadError ? '数据未取到' : '没有符合条件的账号' }}</div>
           <div v-if="!loadError" class="small muted">
-            没有符合条件的账号，可重置筛选后再试。
+            当前「关键词 / 角色 / 状态 / 院系」组合下没有账号。可点上方「重置」清空筛选，或用「新增账号」建号。
           </div>
         </div>
       </template>
@@ -1387,7 +1317,7 @@ async function openFootprint(row: AdminUserVo) {
       </el-form-item>
       <el-form-item label="姓名" prop="nickName">
         <el-input v-model="form.nickName" />
-        <span v-if="!form.nickName" class="fc-ph">真实姓名</span>
+        <span v-if="!form.nickName" class="fc-ph">真实姓名（导入模板同列头也叫「姓名」）</span>
       </el-form-item>
       <el-form-item label="角色" prop="role">
         <el-select v-model="form.role" style="width: 100%" :disabled="editingAdmin" placeholder="请选择角色">
@@ -1402,6 +1332,7 @@ async function openFootprint(row: AdminUserVo) {
         <el-select v-model="form.deptId" filterable clearable style="width: 100%" :placeholder="formMode === 'create' ? '示例大学（默认）' : '选择院系'">
           <el-option v-for="o in deptOptions" :key="o.id" :label="o.name" :value="o.id" />
         </el-select>
+        <div v-if="deptWasEmpty" class="small muted" style="margin-top: 2px">该账号当前未入院系；不选则保持不变，选一个院系即归入</div>
       </el-form-item>
       <el-form-item label="工号/学号" prop="userNo">
         <el-input v-model="form.userNo" :disabled="formMode === 'edit' && isStuOrTea" />
@@ -1454,7 +1385,10 @@ async function openFootprint(row: AdminUserVo) {
           :disabled="c.status !== 'active'"
         />
       </el-select>
-      <div class="small muted" style="margin-top: 8px">已停用课程不可选。</div>
+      <div class="small muted" style="margin-top: 8px">
+        已停用课程不可选。这里设置的是「管理员代设」口径：与教研室默认、教师自设共同决定该教师能上哪些课，
+        供智能排课与开课选教师时做候选约束（排课侧候选过滤待后端补课程维度端点后接线）。
+      </div>
     </div>
     <template #footer>
       <el-button @click="capVisible = false">取消</el-button>
@@ -1502,92 +1436,21 @@ async function openFootprint(row: AdminUserVo) {
     </template>
   </el-dialog>
 
-  <!-- 导出账号（先筛后导） -->
-  <el-dialog draggable v-model="exportVisible" title="导出账号" width="760px">
-    <el-form label-width="72px" label-position="left">
-      <el-form-item label="关键词">
-        <el-input
-          v-model="exportForm.keyword"
-          placeholder="登录账号 / 姓名 / 手机号 / 工号学号"
-          clearable
-          @keyup.enter="countExport"
-        />
-      </el-form-item>
-      <el-form-item label="角色">
-        <el-select v-model="exportForm.roleKey" clearable style="width: 100%" placeholder="全部角色">
-          <el-option v-for="o in ROLE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="状态">
-        <el-select v-model="exportForm.status" clearable style="width: 100%" placeholder="全部状态">
-          <el-option v-for="o in STATUS_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="院系">
-        <el-select
-          v-model="exportForm.deptId"
-          clearable
-          filterable
-          style="width: 100%"
-          placeholder="全部院系"
-          @change="onExportDeptChange"
-        >
-          <el-option v-for="o in deptOptions" :key="o.id" :label="o.name" :value="o.id" />
-        </el-select>
-      </el-form-item>
-      <template v-if="advFilterSupported !== false">
-        <el-form-item label="专业">
-          <el-select
-            v-model="exportForm.majorId"
-            clearable
-            filterable
-            style="width: 100%"
-            placeholder="全部专业"
-            @change="onExportMajorChange"
-          >
-            <el-option v-for="m in exportMajorChoices" :key="m.majorId" :label="m.name" :value="String(m.majorId)" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="班级">
-          <el-select v-model="exportForm.clazzId" clearable filterable style="width: 100%" placeholder="全部班级">
-            <el-option v-for="c in exportClazzChoices" :key="c.clazzId" :label="c.clazzName" :value="String(c.clazzId)" />
-          </el-select>
-        </el-form-item>
-      </template>
-    </el-form>
-    <el-table v-if="exportRows.length" :data="exportRows" size="small" max-height="260" style="width: 100%; margin-top: 4px">
-      <el-table-column prop="username" label="登录账号" min-width="130" show-overflow-tooltip />
-      <el-table-column prop="nickName" label="姓名" width="90" />
-      <el-table-column label="角色" width="90">
-        <template #default="{ row }">{{ rolesText(row) }}</template>
-      </el-table-column>
-      <el-table-column label="状态" width="76">
-        <template #default="{ row }">
-          <span class="badge" :class="statusBadge(row.status)">{{ statusLabel(row.status) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="deptName" label="院系" min-width="110" show-overflow-tooltip />
-    </el-table>
-    <div class="row between" style="margin-top: 8px">
-      <span class="small muted">{{ exportCounting ? '统计中…' : exportCount === null ? '—' : `共 ${exportCount} 条` }}</span>
-    </div>
-    <template #footer>
-      <el-button @click="exportVisible = false">取消</el-button>
-      <el-button type="primary" :loading="exporting" :disabled="!exportCount || exportCounting" @click="doExport">
-        导出
-      </el-button>
-    </template>
-  </el-dialog>
-
   <!-- 批量导入（B-8） -->
   <el-dialog draggable v-model="importVisible" title="批量导入账号" width="520px">
     <div class="stack" style="gap: 12px">
-      <div class="row between">
-        <span>
-          <span v-if="tplLoading" class="small muted">模板生成中…</span>
-          <a v-else href="javascript:void(0)" class="small" style="color: var(--brand-600)" @click="onDownloadTemplate">下载导入模板</a>
-        </span>
-        <span class="small muted">单次最多 500 行</span>
+      <div class="small muted" style="line-height: 1.7">
+        1. 先<span v-if="tplLoading" class="muted">模板生成中，请稍候…</span><span v-else><a href="javascript:void(0)" style="color: var(--brand-600)" @click="onDownloadTemplate">下载导入模板</a></span>，
+        按列头填好（<b>工号学号</b>、<b>角色标识</b>必填；<b>学生必填「班级」</b>、<b>教师必填「学校」</b>）。
+        角色标识只能填 <code>teacher</code> / <code>student</code> / <code>admin</code>，
+        与后端白名单逐字一致，填别的值只有该行失败、其余行照常导入；<br />
+        2. <b>账号即学号/工号</b>：「登录账号」留空时自动取工号学号；两列都填但不一样，该行报错——学生、教师不允许多套账号；<br />
+        3. 「学校」「班级」「院系」按<b>名称精确匹配</b>，不做模糊：填了班级就以班级为准，学校与专业自动跟随班级，
+        不用再填；两者都填且互相矛盾时以班级为准。名称命中多条时该行报错、不会替你猜，请改用唯一名称；<br />
+        4. 「院系」选填，只在校内子树里找同名部门（不填则落在学校根部门）；<br />
+        5. 模板里的「状态」「最近登录」「创建时间」三列是导出留档用的，导入时忽略，填了不生效；<br />
+        6. 新导入的账号一律发默认密码 <b>zk123456</b>，首次登录强制改密，与手工新建口径一致；<br />
+        7. 单次最多 500 行；导入 admin（管理员）角色行需要超级管理员身份。
       </div>
       <label class="imp-file" :class="{ active: importFile }">
         <input type="file" accept=".xlsx,.xls" @change="onFilePick" />
@@ -1596,7 +1459,7 @@ async function openFootprint(row: AdminUserVo) {
       </label>
       <div class="row" style="gap: 8px">
         <el-switch v-model="importUpdateSupport" />
-        <span class="small">账号已存在时更新</span>
+        <span class="small">账号已存在时执行更新（关闭则跳过该行）</span>
       </div>
       <div v-if="importResult" class="imp-result">
         <div>
@@ -1619,7 +1482,7 @@ async function openFootprint(row: AdminUserVo) {
     <template #header>
       <div>
         <div style="font-size: 15px; font-weight: 500">账号足迹 · {{ fpData?.userName || '…' }}</div>
-        <div class="small muted" style="margin-top: 2px">登录与操作历史</div>
+        <div class="small muted" style="margin-top: 2px">登录与操作历史（数据来自系统日志）</div>
       </div>
     </template>
     <div v-loading="fpLoading">

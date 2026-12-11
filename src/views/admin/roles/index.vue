@@ -92,7 +92,7 @@ const permScopeHint = computed(() => {
   const scope = scopeOfRole(currentRole.value?.roleKey ?? '');
   if (!scope) return '';
   const label = scope === 'student' ? '学生端' : '教师端';
-  return `只显示${label}菜单；其它端已有授权保持不变。`;
+  return `按角色类型只显示${label}菜单；其它端的原有授权保持不变（不会被清掉）。`;
 });
 
 async function openPerms(row: AdminRoleVo) {
@@ -154,6 +154,9 @@ onMounted(fetchList);
   </div>
 
   <div class="card">
+    <div class="between" style="padding: 14px 16px 0">
+      <span class="small muted">维护各角色的功能权限；角色成员在账号管理页分配</span>
+    </div>
     <el-table v-loading="loading" :data="rows" style="margin-top: 10px">
       <el-table-column label="角色" min-width="140">
         <template #default="{ row }">

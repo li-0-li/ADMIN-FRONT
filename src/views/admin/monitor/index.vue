@@ -670,7 +670,7 @@ const trendHint = computed(() => {
     <div class="page-head">
       <h1>系统状态监控</h1>
       <div class="actions">
-        <span class="badge badge-success" title="每 5 秒自动刷新">
+        <span class="badge badge-success" title="自动刷新间隔 5 秒，后台标签页时暂停">
           <ZkIcon name="activity" :size="11" style="margin-right: 4px" />实时 · {{ refreshIn }}s 后刷新
         </span>
         <el-button @click="manualRefresh">
@@ -751,7 +751,7 @@ const trendHint = computed(() => {
             </div>
           </div>
 
-          <div class="card-title mt16 trend-title">CPU / 内存负载趋势</div>
+          <div class="card-title mt16 trend-title">CPU / 内存 负载趋势（近 30 个采样点）</div>
           <!--
             后端没有历史序列接口：趋势线来自前端本地采样（每次 5s 轮询成功压 1 点，
             进页起算，最多 30 点 ≈ 150 秒）。点数 <2 时画不出线，回落空轴 + 说明
@@ -801,6 +801,9 @@ const trendHint = computed(() => {
             </template>
             <template v-if="!cpuLine && !memLine">
               <text class="svg-empty" x="253" y="74" text-anchor="middle">{{ trendHint }}</text>
+              <text class="svg-empty-sub" x="253" y="92" text-anchor="middle">
+                前端本地采样，进页后每 5 秒累积 1 点
+              </text>
             </template>
           </svg>
           <div class="row small muted legend">
@@ -830,16 +833,20 @@ const trendHint = computed(() => {
                 {{ uptimeText ?? (hasNewFields ? '数据缺失' : '—') }}
               </b>
             </div>
+            <div class="small muted mt8">
+              可用率暂无数据源；运行时长自服务启动起算。
+            </div>
           </div>
 
           <div class="card">
             <div class="card-pad between head-tight">
-              <div class="card-title">当前上课课堂</div>
+              <div class="card-title">当前上课课堂（实时）</div>
+              <span class="badge badge-neutral">无端点</span>
             </div>
             <!-- 不用 el-empty：本仓从没引入过它的默认插图，实测渲染成一个灰块 -->
             <div class="center empty-box">
               <div class="icon-box lg gap-icon"><ZkIcon name="list-checks" :size="24" /></div>
-              <div class="small muted">暂无数据。</div>
+              <div class="small muted">后端未提供课堂实时数据接口，管理端没有对应页面可跳。</div>
             </div>
           </div>
         </div>
@@ -866,7 +873,8 @@ const trendHint = computed(() => {
               <span class="ts">--:--:--</span>
               <span class="lv">[GAP]</span>
               <b>monitor</b>
-              — 当前后端暂不支持异常日志查看。
+              — 当前运行的后端包未包含 ERROR 日志端点（10-30 补丁），本区块无数据。操作/登录日志在
+              「系统日志」页（<code>GET /api/v1/admin/logs</code>），但那不是 ERROR 级别日志，不在此处冒充。
             </div>
           </div>
           <!-- 端点存在但后端读文件失败：把后端给的中文原因原样亮出来 -->

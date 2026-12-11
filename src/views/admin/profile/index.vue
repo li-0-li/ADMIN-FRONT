@@ -299,6 +299,7 @@ function refreshAll() {
     <div class="page-head">
       <div>
         <h1>个人资料</h1>
+        <p class="page-sub">资料编辑 / 身份信息 / 账号安全 / 登录设备</p>
       </div>
       <el-button :loading="loading || sessionsLoading" @click="refreshAll">
         <ZkIcon name="refresh-cw" :size="14" style="margin-right: 4px" />刷新
@@ -314,6 +315,7 @@ function refreshAll() {
           <div class="card-head">
             <div>
               <div class="card-title">个人资料</div>
+              <div class="card-sub">资料编辑 / 身份信息 / 账号安全 / 登录设备</div>
             </div>
           </div>
 
@@ -482,7 +484,7 @@ function refreshAll() {
             <div class="card-title">登录设备</div>
             <el-button size="small" text :loading="sessionsLoading" @click="loadSessions">刷新</el-button>
           </div>
-          <div class="card-sub">下线后对方需重新登录</div>
+          <div class="card-sub">发现陌生设备可立即下线，下线后对方需重新登录</div>
 
           <div v-loading="sessionsLoading" class="dev-list">
             <div v-for="s in visibleSessions" :key="s.tokenId" class="dev-row">
