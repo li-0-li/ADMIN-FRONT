@@ -6235,10 +6235,12 @@ watch(
         clearable
         filterable
       >
+        <el-option label="全部学校" value="" />
         <el-option v-for="s in schools" :key="s.schoolId" :label="s.name" :value="String(s.schoolId)" />
       </el-select>
       <!-- 筛选下拉：filterable = 输入关键字搜索选项；clearable = 一键清空该维度 -->
       <el-select v-model="filters.major" class="f-select" placeholder="全部专业" clearable filterable>
+        <el-option label="全部专业" value="" />
         <el-option v-for="o in majorOptions" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
       <!-- 课程性质（2026-11-26 业主需求：「课表增加筛选：必修与选修」）：只分两类，
@@ -6251,20 +6253,25 @@ watch(
         clearable
         title="只看必修课或只看选修课"
       >
+        <el-option label="全部" value="" />
         <el-option label="必修课" value="required" />
         <el-option label="选修课" value="elective" />
       </el-select>
       <el-select v-model="filters.courseId" class="f-select" placeholder="全部课程" clearable filterable>
+        <el-option label="全部课程" value="" />
         <el-option v-for="o in courseOptions" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
       <el-select v-model="filters.clazzName" class="f-select" placeholder="全部班级" clearable filterable>
+        <el-option label="全部班级" value="" />
         <el-option v-for="o in clazzOptions" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
       <el-select v-model="filters.teacherId" class="f-select" placeholder="全部教师" clearable filterable>
+        <el-option label="全部教师" value="" />
         <el-option v-for="o in teacherOptions" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
       <div class="room-filter">
         <el-select v-model="filters.classroomId" class="f-select" placeholder="全部教室" clearable filterable>
+          <el-option label="全部教室" value="" />
           <el-option v-for="o in roomOptions" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
         <button class="btn btn-outline" title="查看所有教室" @click="openRooms">
@@ -6899,7 +6906,9 @@ watch(
       </div>
       <div class="detail-row">
         <span class="detail-k">教师</span>
-        <span>{{ teacherLabelOf(editForm.teacherId) }}</span>
+        <!-- 2026-12-11：优先用课次自带的 teacherName。openDetail 会把 teacherList 清空后异步补拉，
+             只靠 id 反查会在首屏显示成「1008」这种裸 id（浏览器实测发现）。 -->
+        <span>{{ detailCell.teacherName || teacherLabelOf(editForm.teacherId) }}</span>
       </div>
       <div class="detail-row">
         <span class="detail-k">教室</span>
