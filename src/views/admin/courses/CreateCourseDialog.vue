@@ -590,13 +590,6 @@ function close() {
       <div class="step" :class="{ on: step >= 1, done: step > 1 }">1 基础课程</div>
       <div class="step-arrow">→</div>
       <div class="step" :class="{ on: step >= 2 }">2 课程配置</div>
-      <span class="steps-note">
-        {{
-          editingBase
-            ? '第 1 步已提交，这里保存是更新这门课，不会重复建课'
-            : '两步各自独立提交，第 1 步成功后可直接关闭'
-        }}
-      </span>
     </div>
 
     <!-- ============ step1 基础信息 ============ -->
@@ -621,7 +614,7 @@ function close() {
         <div v-if="courseNoError" class="field-error">{{ courseNoError }}</div>
       </el-form-item>
       <el-form-item label="课程名称" prop="courseName">
-        <el-input v-model="baseForm.courseName" placeholder="1~100 字；同名课程允许（会提醒）" />
+        <el-input v-model="baseForm.courseName" placeholder="1~100 字" />
       </el-form-item>
       <!-- 面向专业（2026-11-19 业主）：从基础数据的专业表里选，不再手敲。
            仍开 allow-create：历史课里的专业名可能不在表内，改名/补录时不能被卡住。 -->
@@ -696,7 +689,7 @@ function close() {
             :disabled="c.status !== 'active'"
           />
         </el-select>
-        <div class="field-tip">已停用班级不可选；包含停用/跨校班级提交会被拒绝（不会自动剔除）</div>
+        <div class="field-tip">已停用班级不可选。</div>
       </el-form-item>
       <el-form-item label="加课码">
         <el-input
@@ -705,7 +698,7 @@ function close() {
           @blur="onJoinBlur"
         />
         <div v-if="joinCodeError" class="field-error">{{ joinCodeError }}</div>
-        <div v-else class="field-tip">学生凭加课码加入；2~20 位大写字母/数字/连字符</div>
+        <div v-else class="field-tip">2~20 位大写字母 / 数字 / 连字符</div>
       </el-form-item>
       <!-- 排课节奏：只填 起始周 / 每周节次 / 总学时 三项，节次数与结束周自动派生。
            它同时就是这条配置的教学周数（offering.week_count = 周跨度），
@@ -751,20 +744,15 @@ function close() {
           </div>
           <div class="small" :class="hoursMissing || schedPreview.overflow || schedPreview.shortfall > 0 ? 'sched-warn' : 'field-tip'">
             <template v-if="schedPreview.periods !== null">
-              {{ schedPreview.hours }} 学时 = {{ schedPreview.periods }} 节次（1 节次 = 2 学时：50 分钟 × 2 + 10
-              分钟课间）；每周 {{ schedPreview.perWeek }} 节 ⇒ 第 {{ schedPreview.from }}~{{ schedPreview.weekTo }} 周，共
-              {{ schedPreview.spanWeeks }} 教学周<template v-if="schedPreview.overflow">（超出本学期第 {{ termWeekMax }} 周边界，已截到第 {{ termWeekMax }} 周）</template>。<template
+              {{ schedPreview.hours }} 学时 = {{ schedPreview.periods }} 节次；每周 {{ schedPreview.perWeek }} 节 ⇒ 第
+              {{ schedPreview.from }}~{{ schedPreview.weekTo }} 周，共 {{ schedPreview.spanWeeks }} 教学周<template
+                v-if="schedPreview.overflow">（已截到第 {{ termWeekMax }} 周）</template>。<template
                 v-if="schedPreview.shortfall > 0"
                 >本学期这个窗口最多排 {{ schedPreview.capacity }} 节次，还差 {{ schedPreview.shortfall }} 节次：请提高每周节次（或把起始周提前）。</template>
             </template>
             <template v-else>
-              该课程还没填学时，算不出结束周。请到「课程管理 → 编辑」补上学时后，再回来配排课节奏。
+              该课程未填学时，算不出结束周。
             </template>
-          </div>
-          <div class="field-tip">
-            每周节次上限 {{ maxLessonsPerWeek }} 节（每天 {{ periodsPerDay }} 节次 × {{ WORKDAYS_PER_WEEK }} 个工作日）。
-            这里只定「第几周开始、每周几节」，结束周按「学时 ÷ 2 ÷ 每周节次」自动算出；
-            这段节奏会随配置一起保存，智能排课即可直接自动排这门课。
           </div>
         </div>
       </el-form-item>

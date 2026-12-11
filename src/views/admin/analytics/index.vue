@@ -89,7 +89,7 @@ async function loadPickers() {
     /* 已在请求层提示（toast 几秒就散）。这里再落一条常驻标记：
        字典拉不到时 filters.termId 保持为空 ⇒ 实际统计口径是「全部学期」，而用户以为自己看的是当前学期。
        不写明就是一次静默的口径切换 —— 数字都对，但答的不是同一个问题。 */
-    pickersError.value = '学期/院系/专业/课程下拉加载失败：当前按「全部学期、不限院系/专业/课程」统计，点「刷新」可重试';
+    pickersError.value = '下拉加载失败，当前按全部学期、不限维度统计';
   }
 }
 
@@ -296,7 +296,7 @@ function noScoreRow(row: {
   return (row.avgScore ?? 0) === 0 && (row.passRate ?? 0) === 0;
 }
 /** 无成绩行的统一显示（配合 title 说明，避免用户以为加载失败） */
-const NO_SCORE_TIP = '暂无已批改成绩（后端空集返回 0，此处按"无数据"显示）';
+const NO_SCORE_TIP = '暂无已批改成绩';
 const dpW = (rate: number) => Math.min(100, Math.max(rate > 0 ? 3 : 0, rate));
 /** 份数不足 10 的及格率不稳（5 份里挂 1 份就是 80%），条眼降透明并在口径行里说明 */
 const SMALL_N = 10;
@@ -517,7 +517,6 @@ const sortedAlerts = computed<AnalyticsAlert[]>(() => {
   return [...rows].sort((a, b) => levelRank(b.level) - levelRank(a.level) || (a.score ?? 999) - (b.score ?? 999));
 });
 /** 名单当前页签里按姓名去重的学生数（用于在同一页签内把「行 / 人」说清） */
-const alertRowStudents = computed(() => new Set(sortedAlerts.value.map(a => String(a.student ?? ''))).size);
 const alertPageCount = computed(() => Math.max(1, Math.ceil(sortedAlerts.value.length / ALERT_PAGE_SIZE)));
 /**
  * 页码越界自愈：筛选或页签换过之后总数可能从 200 掉到 3，若死守第 10 页就会看到一张空表，
@@ -535,20 +534,6 @@ const pagedAlerts = computed(() =>
 function onAlertPageChange(p: number) {
   alertPage.value = Math.min(Math.max(1, p), alertPageCount.value);
 }
-/** 实测：summary.alertStudents / alertCount / alertDelta 恒为「待处理」口径，切到「已处理」页签时不随表变
- *  （`count(distinct student_id where status='open')`）⇒ 文案必须按页签分开写，否则会把两个集合当成同一集合对照 */
-const alertCardTitle = computed(() => alertStatus.value === 'open'
-  ? '待处理口径的去重学生数（后端 summary.alertStudents）：同一学生命中多条预警只计 1 人，所以它小于名单行数'
-  : '这张卡始终是「待处理」口径的学生数，不随「已处理」页签变化；下方名单是已处理记录，两个集合不同，不能相减比对');
-const alertCaliberNote = computed(() => {
-  /* 分页口径必须写在屏上：后端一次最多返 200 条、超出静默截断且不给 total，
-     所以「共 N 条」只能读成「本次拿到的条数」，不能读成「库里一共这么多」；
-     而翻页是本页在前端对这批数据切片，不是服务端分页（换页不会重新请求）。 */
-  const page = `分页在本页内对已返回的这批数据翻页（换页不重新请求）；后端一次最多返 200 条、超出静默截断且不给 total，故「${sortedAlerts.value.length} 条」是本次拿到的条数，不保证是库里全部。`;
-  return alertStatus.value === 'open'
-    ? `本表一行 = 一条待处理预警（共 ${sortedAlerts.value.length} 条，涉及 ${alertRowStudents.value} 名学生）；上方卡片按学生去重，两者不等不是数据错。${page}`
-    : `本表一行 = 一条已处理预警（共 ${sortedAlerts.value.length} 条，涉及 ${alertRowStudents.value} 名学生）；上方「预警学生」仍是待处理口径（${data.value?.summary?.alertStudents ?? '—'} 人），与本页签不是同一集合。${page}`;
-});
 const alertSortHint = computed(() =>
   alertStatus.value === 'closed' ? '按处理时间最新在前' : '按等级高→低、同级按当前分低→高'
 );
@@ -685,9 +670,11 @@ onMounted(async () => {
     <div class="card card-pad filter-bar">
       <span class="small muted">统计维度</span>
       <el-select v-model="filters.termId" class="f-sel" placeholder="学期" filterable>
+        <el-option label="全部学期" value="" />
         <el-option v-for="t in terms" :key="t.termId" :label="t.name" :value="String(t.termId)" />
       </el-select>
-      <el-select v-model="filters.deptId" class="f-sel" placeholder="全部院系" clearable filterable title="按任课教师所属院系筛选（sys_dept），不是学生院系；口径 10-26 已与后端确认">
+      <el-select v-model="filters.deptId" class="f-sel" placeholder="全部院系" clearable filterable title="按任课教师所属院系筛选">
+        <el-option label="全部院系" value="" />
         <el-option v-for="d in depts" :key="d.deptId" :label="d.name" :value="String(d.deptId)" />
       </el-select>
       <!-- 专业：与智能排课页同维度；course.major 是文本列，按专业名过滤
@@ -695,10 +682,12 @@ onMounted(async () => {
            （10-20 补种 major 后 course.major 已有值：全部学期下「计算机科学与技术」命中 7 门课 / 64 份已批改成绩）。
            这里只写机制、不写具体门数与份数 —— 数字会随补种与学期筛选漂移，写死一次就等着下次失实。 -->
       <el-select v-model="filters.major" class="f-sel" placeholder="全部专业" clearable filterable title="按课程专业过滤">
+        <el-option label="全部专业" value="" />
         <el-option v-for="m in majors" :key="m" :label="m" :value="m" />
       </el-select>
       <!-- 课程：需求文档（三级功能清单+原型）的第三维；按 course.course_id 过滤 -->
       <el-select v-model="filters.courseId" class="f-sel" placeholder="全部课程" clearable filterable>
+        <el-option label="全部课程" value="" />
         <el-option v-for="c in courses" :key="c.courseId" :label="c.name" :value="String(c.courseId)" />
       </el-select>
       <span class="badge badge-info dim-badge">{{ dimBadge }}</span>
@@ -720,7 +709,6 @@ onMounted(async () => {
           <div
             class="num"
             :style="c.key === 'live' ? 'color:var(--brand-600)' : ''"
-            :title="c.key === 'alert' ? alertCardTitle : ''"
           >
             {{
               c.key === 'avg'
@@ -736,10 +724,6 @@ onMounted(async () => {
         </div>
       </div>
       <div v-if="coverage" class="cov-line small muted">{{ coverage }}</div>
-      <!-- 后端 10-26 已确认并落地：院系 = 任课教师所属院系，且 deptId/major/courseId 已下推到成绩类聚合 ⇒ 这行从「临时口径声明」转为常驻定义 -->
-      <div class="scope-note small">
-        本页的「院系」按<b>任课教师所属院系</b>计（后端 course → teacher_id → sys_user.dept_id → sys_dept，10-26 确认），<b>不是学生院系</b>；筛选中的院系/专业/课程会同时下推到平均分、及格率、分数段、两张排行与预警名单，各块同口径。
-      </div>
 
       <!-- 课程分类统计 + 成绩分布 -->
       <div class="grid g2 mt16 pair">
@@ -795,7 +779,7 @@ onMounted(async () => {
               </div>
             </template>
           </div>
-          <div v-if="data.deptPassRates?.length" class="caliber small muted">院系列 = 任课教师所属院系（非学生院系）；条长 = 及格率；份数 &lt;{{ SMALL_N }} 的行标<span class="cnt-warn">橙色的份数</span>并降条不透明度。</div>
+          <div v-if="data.deptPassRates?.length" class="caliber small muted">院系 = 任课教师所属院系</div>
         </div>
       </div>
 
@@ -819,7 +803,6 @@ onMounted(async () => {
           <div v-else class="empty" style="padding: 22px 10px">
             <span class="empty-icon"><ZkIcon name="bar-chart-3" :size="22" /></span>
             <p class="empty-main">暂无已批改成绩</p>
-            <p class="empty-sub">教师批改作业后，这里会按 &lt;60 / 60-70 / … / 90-100 五档展示分布</p>
           </div>
         </div>
         <div class="card card-pad">
@@ -832,7 +815,7 @@ onMounted(async () => {
               <span class="dp-cnt" :class="{ warn: thinSample(c.scoreCount) }" :title="thinSample(c.scoreCount) ? `仅 ${c.scoreCount} 份成绩，及格率不稳` : ''">{{ c.scoreCount }} 份</span>
             </div>
           </div>
-          <div v-if="courseRanks.length" class="caliber small muted">倒数 TOP 按及格率升序；份数 &lt;{{ SMALL_N }} 的课程橙色标记，先确认是不是刚开课。</div>
+          <div v-if="courseRanks.length" class="caliber small muted">份数 &lt;{{ SMALL_N }} 的课程橙色标记。</div>
           <div v-else class="empty" style="padding: 22px 10px">
             <span class="empty-icon ok"><ZkIcon name="shield-check" :size="22" /></span>
             <p class="empty-main">暂无薄弱课程数据</p>
@@ -845,7 +828,7 @@ onMounted(async () => {
       <div class="card mt16">
         <div class="card-pad between">
           <div class="card-title">教师教学排行（按批改份数）</div>
-          <span class="small muted">口径：已批改作业成绩；及格率 = 及格份数 ÷ 批改份数</span>
+          <span class="small muted">及格率 = 及格份数 ÷ 批改份数</span>
         </div>
         <div v-if="teacherRanks.length" class="tbl-wrap">
         <table class="tbl">
@@ -871,7 +854,6 @@ onMounted(async () => {
         <div v-else class="empty" style="padding: 22px 10px">
           <span class="empty-icon"><ZkIcon name="users" :size="22" /></span>
           <p class="empty-main">暂无教师批改数据</p>
-          <p class="empty-sub">教师批改作业后，这里会按批改份数展示教学排行</p>
         </div>
       </div>
 
@@ -884,7 +866,6 @@ onMounted(async () => {
               <span class="pill" role="button" tabindex="0" :class="{ active: prepDim === 'dept' }" :aria-pressed="prepDim === 'dept'" @click="switchPrep('dept')" @keydown.enter.prevent="switchPrep('dept')" @keydown.space.prevent="switchPrep('dept')">按院系</span>
               <span class="pill" role="button" tabindex="0" :class="{ active: prepDim === 'course' }" :aria-pressed="prepDim === 'course'" @click="switchPrep('course')" @keydown.enter.prevent="switchPrep('course')" @keydown.space.prevent="switchPrep('course')">按课程</span>
             </span>
-            <span class="small muted">点击行可下钻查看教师明细</span>
           </span>
         </div>
         <div class="tbl-wrap">
@@ -975,7 +956,7 @@ onMounted(async () => {
         </div>
         <div class="between" style="padding: 12px 16px">
           <span class="small muted">共 {{ prepAggs.length }} 个{{ prepDim === 'dept' ? '院系' : '课程' }}</span>
-          <span class="small muted">按备课完成率升序排列（滞后在前）· 数据随本页聚合拉取{{ loadedAt ? `，${loadedAt}` : '' }}</span>
+          <span class="small muted">按备课完成率升序</span>
         </div>
       </div>
 
@@ -985,7 +966,7 @@ onMounted(async () => {
           <div class="card-pad between">
             <div class="card-title">当前上课课堂（{{ loadedAt ? `${loadedAt} 拉取` : '当次拉取' }} · {{ data.liveClasses?.length ?? 0 }} 个）</div>
             <span class="row" style="gap: 8px">
-              <span class="badge badge-neutral" title="数据来自一次聚合请求，没有推送、不会自己变；要更新请点右侧刷新">非实时</span>
+              <span class="badge badge-neutral" title="非实时">非实时</span>
               <button class="btn btn-outline btn-sm" :disabled="loading" @click="load">
                 <ZkIcon name="refresh-cw" :size="12" style="vertical-align: -2px; margin-right: 2px" />刷新
               </button>
@@ -1012,7 +993,6 @@ onMounted(async () => {
           <div v-else class="empty">
             <span class="empty-icon"><ZkIcon name="calendar-days" :size="22" /></span>
             <p class="empty-main">当前没有正在进行的课堂</p>
-            <p class="small muted">只在有课堂处于上课状态时显示列表，可切换学期或院系查看其他时段</p>
           </div>
         </div>
         <div class="card card-pad">
@@ -1062,10 +1042,7 @@ onMounted(async () => {
                且出参不带 published 数 ⇒ 前端分不出「没有已发布实验任务」与「有任务但无人提交」，
                两者都渲染成 0%。不补假数据，改成把这条限制写在环下面。
                2026-10-29 补：接口给 null（无任何样本）时环内显示「—」，只有后端真算出 0 才显示 0%。 -->
-          <p v-if="expRate === 0" class="small muted" style="text-align: center; margin-top: 4px">
-            0% 无法区分「本学期没有已发布实验任务」与「有任务但无人提交」
-          </p>
-          <p v-else-if="expRate === null" class="small muted" style="text-align: center; margin-top: 4px">
+          <p v-if="expRate === null" class="small muted" style="text-align: center; margin-top: 4px">
             暂无实验任务数据
           </p>
         </div>
@@ -1122,7 +1099,7 @@ onMounted(async () => {
         <div v-else class="empty">
           <span class="empty-icon" :class="{ ok: alertStatus === 'open' }"><ZkIcon :name="alertStatus === 'open' ? 'shield-check' : 'badge-check'" :size="22" /></span>
           <p class="empty-main">{{ alertStatus === 'open' ? '当前筛选范围内没有触发预警的学生' : '还没有已处理的预警记录' }}</p>
-          <p class="small muted">{{ alertStatus === 'open' ? '低分、成绩退步、连续未提交的学生会自动出现在这里' : '在「待处理」里点击「标记已处理」后，记录会留痕在这里' }}</p>
+          <p class="small muted">{{ alertStatus === 'open' ? '暂无预警学生' : '暂无已处理的预警记录' }}</p>
         </div>
         <!-- 分页条：只在前端对已返回的这批切片（后端无 page/pageSize 参数，见 alertPage 注释）。
              不足一页时不渲染 —— 3 条数据底下挂个「1」既不美观也让人以为还有更多。
@@ -1138,7 +1115,6 @@ onMounted(async () => {
           />
         </div>
         <!-- 编号 51/15 的屏上交代：卡片是「人」，名单是「条」；名单不分页、有 200 条静默截断上限。放在表格之后，与本页其它 .caliber 同位（放表头与表之间会把 card-head 间距顶成 26px） -->
-        <div v-if="sortedAlerts.length" class="caliber small muted">{{ alertCaliberNote }}</div>
       </div>
     </template>
 

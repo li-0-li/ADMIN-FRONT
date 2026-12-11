@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import ZkIcon from '@/components/ZkIcon.vue';
 import {
@@ -28,6 +28,12 @@ import {
   updateTerm
 } from '@/api/admin/basicdata';
 import { listDeptTree, listUsers, type DeptNodeVo } from '@/api/admin/users';
+import {
+  getTeachingWeek,
+  probeTeachingWeek,
+  saveTeachingWeek,
+  type TeachingWeekProbe
+} from '@/api/admin/config';
 import { DEFAULT_DEPT_ID, pickCollegeDepts, schoolRootId } from '@/api/admin/deptScope';
 import type { BasicDataQuery } from '@/types/admin';
 import { useUserStore } from '@/store/user';
@@ -283,9 +289,8 @@ async function fetchTab(tab: TabKey, q: BasicDataQuery): Promise<{ list: Record<
 
 /** 本地过滤（FILTER_TABS 共用口径：列表分页与 CSV 导出同一份结果）。
  *  关键词匹配业务名/编码；筛选项 String 归一比较（isCurrent 1/0、状态 active 与 '0' 口径不同，各自匹配） */
-function applyLocalFilters(list: Record<string, unknown>[]): Record<string, unknown>[] {
-  const kw = (query.keyword ?? '').trim();
-  const f = filters[active.value] ?? {};
+function applyFilters(list: Record<string, unknown>[], keyword: string, f: Record<string, string>): Record<string, unknown>[] {
+  const kw = keyword.trim();
   return list.filter(row => {
     if (kw) {
       const hay = [row.name, row.username, row.nickName, row.userNo, row.deptName, row.clazzName, row.code, row.clazzCode, row.majorCode].filter(Boolean).join(' ');
@@ -297,6 +302,10 @@ function applyLocalFilters(list: Record<string, unknown>[]): Record<string, unkn
     }
     return true;
   });
+}
+
+function applyLocalFilters(list: Record<string, unknown>[]): Record<string, unknown>[] {
+  return applyFilters(list, query.keyword ?? '', filters[active.value] ?? {});
 }
 
 async function fetchList() {
@@ -348,6 +357,8 @@ function switchTab(key: TabKey) {
   query.page = 1;
   query.keyword = '';
   ensureFilterOptions();
+  // 学期页签的表单里带「教学周设置」，进页签先读一次全局值（幂等）
+  if (key === 'term') void loadTeachingWeek();
   fetchList();
 }
 
@@ -457,8 +468,8 @@ const OPTION_LOADERS: Record<string, () => Promise<void>> = {
 
 /** 学期总周数 = ⌈(结束 − 开始 + 1天) ÷ 7⌉，由起止日期派生、不落库
  *  （term 表没有周数列；后端起止日期实返 "2026-08-24 00:00:00"，先截到 YYYY-MM-DD）。
- *  注意口径：这是「学期一共有多少周」；排课实际能排几周由 系统配置 的
- *  `teaching.week.count`（教学周上限，当前 18）另管，两者不是一回事。 */
+ *  注意口径：这是「学期一共有多少周」；排课实际能排几周由学期弹窗里的
+ *  「教学周设置」另管（biz_config teaching.week.count），两者不是一回事。 */
 function weeksBetween(start?: unknown, end?: unknown): number | null {
   const s = String(start ?? '').slice(0, 10);
   const e = String(end ?? '').slice(0, 10);
@@ -561,10 +572,73 @@ const termWeeksText = computed(() => {
   return w == null ? '填好起止日期后自动推算' : `${w} 周`;
 });
 
+/* ------------------------------------------------------------------ *
+ * 学期弹窗里的「教学周设置」（2026-12-11 业主口径：从「系统配置」迁到
+ * 「基础数据 → 学期 → 编辑」，与学期起止日期放在同一处维护）
+ *
+ * 口径不变，仍是**全局默认**：写 biz_config 的 teaching.week.from / teaching.week.count，
+ * 所有学期共用 —— 排课、建课按它带出周数上限；单门课仍可在开课记录里单独覆盖。
+ * 接口：GET/PUT /api/v1/admin/config/teaching-week（三态探测，缺端点/缺权限只提示不报错）。
+ * ------------------------------------------------------------------ */
+const twProbe = ref<TeachingWeekProbe | 'probing'>('probing');
+const twLoadError = ref('');
+const twLoading = ref(false);
+const twLoaded = ref(false);
+const twInFlight = ref(false);
+const twForm = reactive({ weekFrom: 1, weekCount: 16 });
+/** 已落库值（用来判「有没有改动」，有改动才在保存学期时一并提交） */
+const twSaved = reactive({ weekFrom: 1, weekCount: 16 });
+const twIsDefault = ref(false);
+const twDirty = computed(() => twForm.weekFrom !== twSaved.weekFrom || twForm.weekCount !== twSaved.weekCount);
+const canEditTeachingWeek = computed(() => userStore.hasPermi('admin:config:teachingWeekEdit'));
+
+/** 丢弃上一次弹窗里未保存的教学周改动（取消/关闭弹窗后，下次打开不应带着脏值） */
+function resetTeachingWeekDraft() {
+  twForm.weekFrom = twSaved.weekFrom;
+  twForm.weekCount = twSaved.weekCount;
+}
+
+/** 读全局教学周（幂等：首次进「学期」页签或打开学期弹窗时调用；失败只降级提示，不阻塞学期编辑） */
+async function loadTeachingWeek(force = false) {
+  if (twInFlight.value || (twLoaded.value && !force)) return;
+  twInFlight.value = true;
+  twLoadError.value = '';
+  try {
+    twProbe.value = await probeTeachingWeek();
+    if (twProbe.value !== 'ready') {
+      // 端点未上线 / 账号缺查询权限：学期编辑照常，只是不渲染这块设置
+      twLoaded.value = true;
+      return;
+    }
+    twLoading.value = true;
+    const d = await getTeachingWeek();
+    const from = Number(d?.weekFrom ?? 1);
+    const count = Number(d?.weekCount ?? 16);
+    twForm.weekFrom = from;
+    twForm.weekCount = count;
+    twSaved.weekFrom = from;
+    twSaved.weekCount = count;
+    twIsDefault.value = d?.isDefault === true;
+    twLoaded.value = true;
+  } catch (e) {
+    // 探测通过但读失败（多为权限点变化 / 网络抖动）⇒ 就地降级成只读提示，不弹红条打断学期编辑
+    twProbe.value = 'forbidden';
+    twLoadError.value = String((e as Error)?.message ?? '教学周设置读取失败');
+  } finally {
+    twLoading.value = false;
+    twInFlight.value = false;
+  }
+}
+
 async function openCreate() {
   // 关联下拉数据先备齐再开弹窗，避免弹窗里下拉是空的
   const keys = (FORM_FIELDS[active.value] ?? []).map(f => f.optionsKey).filter(Boolean) as ('majors' | 'schools' | 'depts' | 'collegeDepts' | 'clazzes')[];
   await Promise.all([...new Set(keys)].map(k => OPTION_LOADERS[k]()));
+  // 学期弹窗里含全局教学周设置：先丢弃上次未保存的改动，再触发读取（幂等）
+  if (active.value === 'term') {
+    resetTeachingWeekDraft();
+    void loadTeachingWeek();
+  }
   /** 院系「上级部门」默认值（2026-12-02）：列表只列学院/系，学校根节点已隐藏 ⇒ 上级留空建出来的
    *  节点会落成 parentId=0 的第二个根，既不显示、也没有任何入口能把它挂回去。所以新增时默认挂到
    *  现有根节点（学校）下。表单里的下拉不带 clearable，用户点不回空值。 */
@@ -592,6 +666,11 @@ async function openCreate() {
 async function openEdit(row: Record<string, unknown>) {
   const keys = (FORM_FIELDS[active.value] ?? []).map(f => f.optionsKey).filter(Boolean) as ('majors' | 'schools' | 'depts' | 'collegeDepts' | 'clazzes')[];
   await Promise.all([...new Set(keys)].map(k => OPTION_LOADERS[k]()));
+  // 学期弹窗里含全局教学周设置：先丢弃上次未保存的改动，再触发读取（幂等）
+  if (active.value === 'term') {
+    resetTeachingWeekDraft();
+    void loadTeachingWeek();
+  }
   formMode.value = 'edit';
   Object.keys(form).forEach(k => delete form[k]);
   Object.assign(form, JSON.parse(JSON.stringify(row)));
@@ -622,6 +701,7 @@ async function submitForm() {
     }
   }
   saving.value = true;
+  let twSavedNow = false;
   try {
     if (active.value === 'school') {
       formMode.value === 'create' ? await createSchool({ ...form }) : await updateSchool({ ...form });
@@ -641,11 +721,25 @@ async function submitForm() {
         const v = body[k];
         if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) body[k] = v + ' 00:00:00';
       }
+      /* 全局教学周设置与学期一起提交（2026-12-11 从系统配置迁入）：
+       * 先写教学周、再写学期 —— 教学周写失败就整单中止，学期不会半途写入；
+       * 学期写失败时教学周已按用户改动落库，弹窗保持打开，改完学期重试即可（此时教学周不再是脏值，不会重复写）。 */
+      if (twProbe.value === 'ready' && canEditTeachingWeek.value && twDirty.value) {
+        await saveTeachingWeek({ weekFrom: twForm.weekFrom, weekCount: twForm.weekCount });
+        twSaved.weekFrom = twForm.weekFrom;
+        twSaved.weekCount = twForm.weekCount;
+        twIsDefault.value = false;
+        twSavedNow = true;
+      }
       formMode.value === 'create' ? await createTerm(body as never) : await updateTerm(body as never);
     } else if (active.value === 'room') {
       formMode.value === 'create' ? await createClassroom({ ...form }) : await updateClassroom({ ...form });
     }
-    ElMessage.success(formMode.value === 'create' ? '新增成功' : '保存成功');
+    ElMessage.success(
+      formMode.value === 'create'
+        ? (twSavedNow ? '新增成功，教学周设置已同步（全局生效）' : '新增成功')
+        : (twSavedNow ? '保存成功，教学周设置已同步（全局生效）' : '保存成功')
+    );
     formVisible.value = false;
     fetchList();
   } finally {
@@ -873,19 +967,64 @@ function openDetail(row: Record<string, unknown>) {
   detailVisible.value = true;
 }
 
-/* ---------------- A3 本地 CSV 导出（当前 tab + 关键词，最多 1000 行） ---------------- */
+/* ---------------- A3 本地 CSV 导出（先筛后导，最多 1000 行） ---------------- */
 const exporting = ref(false);
+const exportVisible = ref(false);
+const exportKeyword = ref('');
+const exportFilters = reactive<Record<string, string>>({});
+const exportCount = ref(0);
+const exportRows = ref<Record<string, unknown>[]>([]);
+const exportCounting = ref(false);
+let exportCountTimer: number | undefined;
+
 function csvCell(v: unknown): string {
   const s = String(v ?? '');
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
+
+async function loadExportList() {
+  const local = FILTER_TABS.includes(active.value);
+  const r = await fetchTab(active.value, {
+    page: 1,
+    pageSize: 1000,
+    keyword: local ? '' : exportKeyword.value.trim()
+  });
+  return local ? applyFilters(r.list, exportKeyword.value, exportFilters) : r.list;
+}
+
+function scheduleExportCount(delay = 250) {
+  if (exportCountTimer) window.clearTimeout(exportCountTimer);
+  exportCountTimer = window.setTimeout(countExport, delay);
+}
+
+async function countExport() {
+  exportCounting.value = true;
+  try {
+    const list = await loadExportList();
+    exportCount.value = list.length;
+    exportRows.value = list.slice(0, 8);
+  } catch {
+    exportCount.value = 0;
+    exportRows.value = [];
+  } finally {
+    exportCounting.value = false;
+  }
+}
+
+function openExport() {
+  exportKeyword.value = query.keyword ?? '';
+  Object.keys(exportFilters).forEach(k => delete exportFilters[k]);
+  exportVisible.value = true;
+  scheduleExportCount(0);
+}
+
+watch(exportKeyword, () => scheduleExportCount());
+watch(exportFilters, () => scheduleExportCount(), { deep: true });
+
 async function exportCsv() {
   exporting.value = true;
   try {
-    // 与列表同口径：FILTER_TABS 走「全量 + 本地关键词/筛选」，school/teacher/student 走服务端
-    const local = FILTER_TABS.includes(active.value);
-    const r = await fetchTab(active.value, { ...query, ...(local ? { page: 1, pageSize: 1000, keyword: '' } : {}) });
-    const list = local ? applyLocalFilters(r.list) : r.list;
+    const list = await loadExportList();
     const cols = columns.value;
     const head = cols.map(c => csvCell(c.label)).join(',');
     const body = list.map(row => cols.map(c => csvCell(c.render ? c.render(row) : (row[c.prop] ?? ''))).join(','));
@@ -897,7 +1036,8 @@ async function exportCsv() {
     a.download = `基础数据-${tabLabel}-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
-    ElMessage.success(`已导出 ${list.length} 条（含当前关键词与筛选条件，上限 1000）`);
+    ElMessage.success(`已导出 ${list.length} 条`);
+    exportVisible.value = false;
   } finally {
     exporting.value = false;
   }
@@ -908,7 +1048,7 @@ async function exportCsv() {
   <div class="page-head">
     <h1>基础数据</h1>
     <div class="actions">
-      <el-button text :loading="exporting" @click="exportCsv">
+      <el-button type="primary" plain :loading="exporting" @click="openExport">
         <ZkIcon name="download" :size="15" style="margin-right: 4px" />导出 CSV
       </el-button>
       <!-- ⚠️ 院系不提供批量删除：el-table 树形勾选父行会级联勾选全部子孙（探针实测：点 1 行 → 选中整棵树
@@ -972,6 +1112,7 @@ async function exportCsv() {
       style="width: 132px"
       @change="(v: unknown) => setFilter(d.prop, String(v ?? ''))"
     >
+      <el-option :label="'全部' + d.label" value="" />
       <el-option v-for="o in filterOptions(d)" :key="o.value" :label="o.label" :value="o.value" />
     </el-select>
   </div>
@@ -988,7 +1129,7 @@ async function exportCsv() {
 
   <!-- 旧运行包警示：主键被 JSON.parse 截断，写路径不可用（能力检测，换包后自动消失） -->
   <div v-if="idsCorrupted" class="ids-warn">
-    <strong>编辑 / 删除暂不可用：</strong>当前运行包（10-26）返回的 19 位主键已被截断，直接操作会定位到错误记录。需发布线换新包（10-28 之后的构建）后自动恢复，列表查看不受影响。
+    <strong>编辑 / 删除暂不可用：</strong>当前运行包版本过低，请升级后端后使用；列表查看不受影响。
   </div>
 
   <div class="card">
@@ -1027,7 +1168,7 @@ async function exportCsv() {
           <template v-else-if="active === 'teacher' || active === 'student'">暂无数据</template>
           <!-- 学校为空是最危险的空态：建课会直接 422，且没有学校就没有归属根 -->
           <template v-else-if="active === 'school'">
-            还没有学校。学校是课程、院系、班级与课次的归属根，建课默认落到第一所启用学校；创建后勿删除，下线请改用停用。
+            还没有学校，先新增一所；创建后不建议删除，下线请改用停用。
             <el-button v-if="canAdd" text type="primary" size="small" @click="openCreate">去新增</el-button>
           </template>
           <template v-else>
@@ -1041,8 +1182,6 @@ async function exportCsv() {
     <div class="between" style="padding: 12px 16px">
       <span class="small muted">
         共 {{ total }} 条记录<template v-if="hasActiveFilters || query.keyword">（已按当前条件过滤）</template>
-        <span v-if="active === 'teacher' || active === 'student'">（数据来自账号接口，按角色过滤）</span>
-        <span v-else-if="active === 'dept'">（来自若依组织架构 sys_dept，只列学院/系；学校节点在「学校」页签维护，删除前须先清空该院系下的用户）</span>
       </span>
       <el-pagination
         v-if="active !== 'dept'"
@@ -1055,6 +1194,41 @@ async function exportCsv() {
       />
     </div>
   </div>
+
+  <!-- 导出 CSV：先筛后导 -->
+  <el-dialog draggable v-model="exportVisible" title="导出 CSV" width="760px">
+    <el-form label-width="88px" label-position="left">
+      <el-form-item label="关键词">
+        <el-input v-model="exportKeyword" placeholder="名称 / 编码 / 账号" clearable />
+      </el-form-item>
+      <el-form-item v-for="d in activeFilterDefs" :key="d.prop" :label="d.label">
+        <el-select
+          v-model="exportFilters[d.prop]"
+          clearable
+          filterable
+          style="width: 100%"
+          :placeholder="'全部' + d.label"
+        >
+          <el-option :label="'全部' + d.label" value="" />
+          <el-option v-for="o in filterOptions(d)" :key="o.value" :label="o.label" :value="o.value" />
+        </el-select>
+      </el-form-item>
+    </el-form>
+    <el-table v-if="exportRows.length" :data="exportRows" size="small" max-height="260" style="width: 100%; margin-top: 4px">
+      <el-table-column v-for="c in columns" :key="c.prop" :label="c.label" :prop="c.prop" min-width="120" show-overflow-tooltip>
+        <template #default="{ row }">{{ c.render ? c.render(row) : (row[c.prop] ?? '—') }}</template>
+      </el-table-column>
+    </el-table>
+    <div class="row between" style="margin-top: 8px">
+      <span class="small muted">{{ exportCounting ? '统计中…' : `共 ${exportCount} 条` }}</span>
+    </div>
+    <template #footer>
+      <el-button @click="exportVisible = false">取消</el-button>
+      <el-button type="primary" :loading="exporting" :disabled="!exportCount || exportCounting" @click="exportCsv">
+        导出
+      </el-button>
+    </template>
+  </el-dialog>
 
   <!-- A2 只读详情抽屉：字段取自当前 tab 的列定义（render 后的业务语言） -->
   <el-drawer v-model="detailVisible" :title="detailTitle" size="420px">
@@ -1089,15 +1263,53 @@ async function exportCsv() {
         <el-input-number v-else-if="f.type === 'number'" v-model="form[f.prop]" style="width: 100%" />
         <el-input v-else v-model="form[f.prop]" />
       </el-form-item>
-      <!-- 学期：起止日期决定总周数，派生展示（只读）。别把它做成可编辑字段——
-           term 表没有这列，真要改就改起止日期；排课能排几周另由 系统配置 的
-           teaching.week.count 管，与这里的学期总周数口径不同 -->
-      <el-form-item v-if="active === 'term'" label="总周数">
+      <!-- 学期周数：起止日期派生（只读）。term 表没有周数列，要改只能改起止日期 -->
+      <el-form-item v-if="active === 'term'" label="学期周数">
         <div class="term-weeks">
           <span class="tw-val">{{ termWeeksText }}</span>
-          <span class="tw-tip">由起止日期自动推算（每 7 天 1 周），只读；排课实际可排的教学周上限在「系统配置」里另设</span>
+          <span class="tw-tip">自动推算，只读</span>
         </div>
       </el-form-item>
+
+      <!-- 教学周设置（2026-12-11 从「系统配置」迁入）：全局默认，所有学期共用，
+           与上面按日期推算的学期周数不是一回事——排课/建课按它带出周数上限 -->
+      <template v-if="active === 'term'">
+        <el-divider content-position="left">教学周设置（全局）</el-divider>
+        <div v-if="twProbe === 'probing'" class="small muted twk-state">正在读取教学周设置…</div>
+        <div v-else-if="twProbe === 'absent'" class="twk-state twk-state-warn">
+          当前后端暂不支持教学周设置。
+        </div>
+        <div v-else-if="twProbe === 'forbidden'" class="twk-state twk-state-warn">
+          {{ twLoadError || '当前账号无教学周设置查看权限，请联系管理员授权。' }}
+        </div>
+        <div v-else v-loading="twLoading">
+          <el-form-item label="起始教学周">
+            <div class="twk-inline">
+              <el-input-number v-model="twForm.weekFrom" :min="1" :max="25" :step="1" step-strictly style="width: 130px" :disabled="!canEditTeachingWeek" />
+              <span class="small muted">从第几周开始算作第 1 个教学周</span>
+            </div>
+          </el-form-item>
+          <el-form-item label="教学总周数">
+            <div class="twk-inline">
+              <el-input-number v-model="twForm.weekCount" :min="1" :max="30" :step="1" step-strictly style="width: 130px" :disabled="!canEditTeachingWeek" />
+              <span class="small muted">学期共几周（1~30）</span>
+            </div>
+          </el-form-item>
+          <el-form-item label="当前口径">
+            <span class="twk-inline">
+              第 {{ twForm.weekFrom }} ~ {{ twForm.weekFrom + twForm.weekCount - 1 }} 周
+              <span
+                class="badge badge-neutral"
+                :title="twIsDefault ? 'biz_config 里还没有这两个键，显示的是后端缺省值' : '已写入 biz_config 的 teaching.week.from / teaching.week.count'"
+                >{{ twIsDefault ? '系统缺省' : '已自定义' }}</span
+              >
+            </span>
+          </el-form-item>
+          <div class="twk-note">
+            全局默认<span v-if="!canEditTeachingWeek">（当前账号只读）</span>。
+          </div>
+        </div>
+      </template>
     </el-form>
     <template #footer>
       <el-button @click="formVisible = false">取消</el-button>
@@ -1122,6 +1334,31 @@ async function exportCsv() {
 .term-weeks .tw-tip {
   font-size: 12px;
   color: var(--ink-400, #9aa3b2);
+}
+
+/* 学期弹窗内的「教学周设置」块（2026-12-11 从系统配置迁入）：
+   弹窗只有 440px，数字框 + 说明文字一律允许换行，避免撑破 */
+.twk-state {
+  padding: 2px 0 6px;
+  line-height: 1.6;
+}
+.twk-state-warn {
+  font-size: 12px;
+  color: var(--warning-strong, #8a5a00);
+}
+.twk-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  line-height: 1.6;
+}
+/* 与 el-form 的 label-width（88px）对齐，说明文字不压到字段标签下面 */
+.twk-note {
+  padding-left: 88px;
+  font-size: 12px;
+  color: var(--ink-400, #9aa3b2);
+  line-height: 1.6;
 }
 
 /* 编号 68：EP 分页器「当前页」实测是两层规则叠加——

@@ -429,7 +429,7 @@ onMounted(async () => {
     <h1>题库管理</h1>
     <div class="actions">
       <el-tag v-if="readOnly" size="small" type="info" effect="plain" style="margin-right: 8px">
-        只读：当前账号无题库编辑权限
+        只读
       </el-tag>
       <el-button v-if="courseId && canAdd" type="primary" @click="openCreate">
         <ZkIcon name="plus" :size="15" style="margin-right: 4px" />新增题目
@@ -439,13 +439,9 @@ onMounted(async () => {
 
   <div class="toolbar">
     <div class="left">
-      <el-button class="tb-icon" :loading="loading" title="刷新列表（保留当前筛选）" @click="fetchList">
+      <el-button class="tb-icon" :loading="loading" title="刷新" @click="fetchList">
         <ZkIcon v-if="!loading" name="refresh-cw" :size="15" />
       </el-button>
-      <div class="tb-hint">
-        <span class="tb-hint-main">题库挂基础课程</span>
-        <span class="tb-hint-sub">与学期无关，换课程即换题目</span>
-      </div>
     </div>
     <div class="right">
       <el-select
@@ -547,8 +543,7 @@ onMounted(async () => {
             {{ !courseId ? '先选一门课程' : loadError ? '数据未取到' : hasFilter ? '当前筛选下没有题目' : '这门课还没有题目' }}
           </div>
           <div v-if="loadError" class="small muted">{{ loadError }}</div>
-          <div v-else-if="canAdd" class="small muted">点右上角「新增题目」录入第一道题。</div>
-          <div v-else class="small muted">这门课还没有题目；当前账号无新增权限，请联系有权限的同事录入。</div>
+          <div v-else-if="!canAdd" class="small muted">当前账号无新增权限，请联系管理员。</div>
           <div class="empty-actions">
             <el-button v-if="loadError" size="small" @click="fetchList">重新加载</el-button>
             <el-button v-else-if="hasFilter" size="small" @click="resetQuery">清空筛选</el-button>
@@ -662,9 +657,6 @@ onMounted(async () => {
           </el-select>
           <span class="small muted">时间限制(ms)</span>
           <el-input-number v-model="form.timeLimitMs" :min="0" :max="60000" :step="500" style="width: 140px" />
-          <div class="small muted" style="margin-top: 4px; width: 100%">
-            用例列表等其余字段不在此处编辑，保存时会原样保留库里已有的配置。
-          </div>
         </div>
       </el-form-item>
 
@@ -713,7 +705,7 @@ onMounted(async () => {
         </div>
         <div v-else-if="isChoice(detail.qType)" class="sec">
           <div class="sec-k">选项</div>
-          <div class="sec-v muted">库里没有可用选项数据（可能保存时为空或解析失败）</div>
+          <div class="sec-v muted">暂无选项数据</div>
         </div>
 
         <div class="sec">
