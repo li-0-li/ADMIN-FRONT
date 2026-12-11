@@ -1,0 +1,1 @@
+import{D as e,P as t,z as n}from"./index-dvkJoMru.js";import{t as r}from"./PeopleManager-uZCROBqc.js";var i=t({__name:`index`,setup(t){return(t,i)=>(n(),e(r,{mode:`student`}))}});export{i as default};

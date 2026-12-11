@@ -43,6 +43,8 @@ const hasNewFields = computed(() => {
  * 端点可用后激活为真功能——过滤是纯前端行为，不需要后端参数。
  */
 const logLevel = ref<'ERROR' | 'ALL'>('ERROR');
+/** 日志块默认限高，长 SQL 不把整页撑开 */
+const logExpanded = ref(false);
 
 /**
  * 一行是不是「新日志条目的开头」（logback pattern: `HH:mm:ss.SSS [thread] LEVEL ...`）。
@@ -494,7 +496,7 @@ const statCards = computed<StatCard[]>(() => {
       muted: cpu == null,
       trend:
         cpu != null
-          ? `${coreCount.value == null ? '' : `${coreCount.value} 核 · `}全机口径，与上次轮询做差`
+          ? (coreCount.value == null ? '全机口径' : `${coreCount.value} 核 · 全机口径`)
           : hasNewFields.value
             ? '首次采样中…（5 秒后出值）'
             : '后端未提供 CPU 指标'
@@ -519,7 +521,7 @@ const statCards = computed<StatCard[]>(() => {
       trend:
         pct == null
           ? '磁盘数据缺失'
-          : `已用 ${pct}% · 可用 ${fmtMb(df)} / 共 ${fmtMb(dt)}`
+          : `可用 ${fmtMb(df)} / 共 ${fmtMb(dt)}`
     });
     const pa = num(status.value?.pool?.active);
     const pm = num(status.value?.pool?.max);
@@ -662,6 +664,7 @@ const trendHint = computed(() => {
     <div class="page-head">
       <h1>系统状态监控</h1>
       <div class="actions">
+        <span class="small muted head-updated">最后更新 {{ fetchedAt || '—' }}</span>
         <span class="badge badge-success" title="每 5 秒自动刷新">
           <ZkIcon name="activity" :size="11" style="margin-right: 4px" />实时 · {{ refreshIn }}s 后刷新
         </span>
@@ -746,10 +749,15 @@ const trendHint = computed(() => {
           <div class="card-title mt16 trend-title">CPU / 内存负载趋势</div>
           <!--
             后端没有历史序列接口：趋势线来自前端本地采样（每次 5s 轮询成功压 1 点，
-            进页起算，最多 30 点 ≈ 150 秒）。点数 <2 时画不出线，回落空轴 + 说明
-            （空白看着像页面挂了）。
+            进页起算，最多 30 点 ≈ 150 秒）。点数 <2 时画不出线，用紧凑空态，
+            不再画一整块空轴把卡片撑高。
           -->
+          <div v-if="!cpuLine && !memLine" class="trend-empty">
+            <ZkIcon name="activity" :size="22" />
+            <div>{{ trendHint }}</div>
+          </div>
           <svg
+            v-else
             viewBox="0 0 480 170"
             class="trend-svg"
             role="img"
@@ -791,9 +799,6 @@ const trendHint = computed(() => {
                 <text class="tt-v" x="8" y="42">内存 {{ hoverPoint.mem }}%</text>
               </g>
             </template>
-            <template v-if="!cpuLine && !memLine">
-              <text class="svg-empty" x="253" y="74" text-anchor="middle">{{ trendHint }}</text>
-            </template>
           </svg>
           <div class="row small muted legend">
             <span class="row gap-6"><i class="lg-cpu"></i>CPU</span>
@@ -801,12 +806,17 @@ const trendHint = computed(() => {
           </div>
         </div>
 
-        <!-- 右：服务健康度 + 当前课堂 -->
+        <!-- 右：服务健康度 + 运行信息 -->
         <div class="stack">
           <div class="card card-pad">
             <div class="card-title">服务健康度</div>
             <div class="grid g2 health-grid">
-              <div v-for="c in healthCards" :key="c.key" class="svc" :class="c.state">
+              <div
+                v-for="c in healthCards"
+                :key="c.key"
+                class="svc"
+                :class="[c.state, { 'svc-wide': c.key === 'api' }]"
+              >
                 <span class="dot"></span>
                 <div class="svc-body">
                   <b class="small">{{ c.name }}</b>
@@ -814,31 +824,45 @@ const trendHint = computed(() => {
                 </div>
               </div>
             </div>
-            <div class="hair"></div>
-            <!-- 2026-12-11（业主口径 A）：「服务可用率（近 7 天）」删除 —— 后端没有可用率统计，
-                 这一行永远写死「—」，属于占位。运行时长有真数据（uptimeMs），保留。 -->
-            <div class="pf-row last">
-              <span class="k">运行时长</span>
-              <b class="small">
-                {{ uptimeText ?? (hasNewFields ? '数据缺失' : '—') }}
-              </b>
-            </div>
           </div>
 
-          <!-- 2026-12-11（业主口径 A）：「当前上课课堂」整块删除 —— 后端没有上课中课堂的端点，
-               这块永远只有「暂无数据。」的空态，纯占位。要恢复需先有 /system/live-classes 之类的端点。 -->
+          <div class="card card-pad mt16 run-card">
+            <div class="card-title">运行信息</div>
+            <div class="pf-row">
+              <span class="k">服务器时间</span>
+              <b class="small">{{ fmtServerTime(status.serverTime) }}</b>
+            </div>
+            <div class="pf-row">
+              <span class="k">运行时长</span>
+              <b class="small">{{ uptimeText ?? (hasNewFields ? '数据缺失' : '—') }}</b>
+            </div>
+            <div class="pf-row">
+              <span class="k">CPU 核心</span>
+              <b class="small">{{ coreCount == null ? '—' : `${coreCount} 核` }}</b>
+            </div>
+            <div class="pf-row last">
+              <span class="k">JVM 堆</span>
+              <b class="small">{{ memText }}</b>
+            </div>
+          </div>
         </div>
       </div>
 
       <!-- 异常日志：控件保留原型形态，但筛选结果恒为空并写明原因 -->
       <div class="card mt16">
         <div class="card-pad between head-tight">
-          <div class="card-title">异常日志查看（ERROR 级别）</div>
+          <div class="card-title">
+            异常日志
+            <span class="small muted title-count">{{ logLevel === 'ERROR' ? 'ERROR 级别' : '全部级别' }}</span>
+          </div>
           <span class="row gap-8">
-            <el-select v-model="logLevel" size="small" style="width: 150px">
+            <el-select v-model="logLevel" size="small" style="width: 130px">
               <el-option label="只看 ERROR" value="ERROR" />
               <el-option label="全部级别" value="ALL" />
             </el-select>
+            <el-button size="small" text @click="logExpanded = !logExpanded">
+              {{ logExpanded ? '收起' : '展开' }}
+            </el-button>
             <el-button size="small" @click="manualRefresh">
               <ZkIcon name="refresh-cw" :size="13" style="margin-right: 4px" />刷新
             </el-button>
@@ -864,7 +888,7 @@ const trendHint = computed(() => {
             </div>
           </div>
           <!-- 正常态：逐行渲染（默认只看 ERROR，可切「全部级别」看上下文） -->
-          <div v-else-if="errLinesShown.length" class="err-log">
+          <div v-else-if="errLinesShown.length" class="err-log" :class="{ 'is-expanded': logExpanded }">
             <div v-for="(line, i) in errLinesShown" :key="i" :class="{ 'err-line-hot': isErrLine(line) }">
               {{ line }}
             </div>
@@ -964,7 +988,8 @@ const trendHint = computed(() => {
 }
 
 .split {
-  grid-template-columns: 1.25fr 1fr;
+  grid-template-columns: minmax(0, 1.45fr) minmax(330px, 1fr);
+  align-items: start;
 }
 
 /* ---- 服务器负载行（原型 .load-row）---- */
@@ -979,7 +1004,7 @@ const trendHint = computed(() => {
   border-bottom: 0;
 }
 .load-row .nm {
-  width: 96px;
+  width: 84px;
   flex: none;
   font-size: 13px;
   font-weight: 600;
@@ -998,11 +1023,12 @@ const trendHint = computed(() => {
   transition: width 0.5s;
 }
 .load-row .pv {
-  width: 168px;
+  width: 200px;
   flex: none;
   text-align: right;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* ---- 趋势图 ---- */
@@ -1012,6 +1038,20 @@ const trendHint = computed(() => {
 .trend-svg {
   width: 100%;
   height: auto;
+}
+/* 采样不足 2 点时给紧凑空态，不再用整块空坐标轴把卡片撑高 */
+.trend-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 148px;
+  margin-top: 4px;
+  border-radius: 10px;
+  background: var(--bg-soft);
+  color: var(--ink-400);
+  font-size: 12px;
 }
 /* 坑 #7：UnoCSS 的 presetAttributify 会把 font-size="10" 当工具类并生成 2.5rem，
    所以 SVG 里的字号一律用 class 控制，不写 font-size 属性 */
@@ -1120,6 +1160,10 @@ const trendHint = computed(() => {
   border-radius: 10px;
   background: #fff;
 }
+/* API 网关占满第一行，MySQL / Redis 并排，避免三张卡在 2 列网格里留空格 */
+.svc-wide {
+  grid-column: span 2;
+}
 .svc-body {
   flex: 1;
   min-width: 0;
@@ -1158,6 +1202,16 @@ const trendHint = computed(() => {
 .pf-row.last {
   border-bottom: 0;
 }
+.head-updated {
+  margin-right: 2px;
+}
+.title-count {
+  margin-left: 8px;
+  font-weight: 400;
+}
+.run-card .pf-row {
+  padding: 8px 0;
+}
 
 .head-tight {
   padding-bottom: 0;
@@ -1169,15 +1223,18 @@ const trendHint = computed(() => {
 }
 .err-log {
   font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.7;
+  font-size: 11.5px;
+  line-height: 1.65;
   background: var(--ink-900);
   color: #e2e8f0;
   border-radius: 10px;
   padding: 14px 16px;
-  max-height: 260px;
+  max-height: 240px;
   overflow: auto;
   white-space: pre-wrap;
+}
+.err-log.is-expanded {
+  max-height: 560px;
 }
 .err-log .lv {
   color: #f87171;

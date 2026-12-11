@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "608651a220652a7af10d1073741ea91133957be7",
-  "commitShort": "608651a",
-  "commitTime": "2026-12-11T15:02:56+08:00",
-  "commitSubject": "build(admin): 重新打包装（version 对齐 64deec7，含监控页清理）",
-  "buildTime": "2026-12-11T07:04:15.983Z",
+  "commit": "fc719bd36f21c56dbbce30e8d900c41abc997f95",
+  "commitShort": "fc719bd",
+  "commitTime": "2026-12-11T15:04:49+08:00",
+  "commitSubject": "fix(admin): 登录成功后兜底跳转，避免旧 chunk 导致停在登录页",
+  "buildTime": "2026-12-11T07:11:25.642Z",
   "worktreeDirty": true,
   "builder": "vite/zk-build-version"
 }
