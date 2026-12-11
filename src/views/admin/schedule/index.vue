@@ -1326,7 +1326,8 @@ const returnedCells = ref<ScheduleCell[]>([]);
 const currentTermId = ref('');
 
 /**
- * 教学周全局总周数（biz_config: teaching.week.count，管理员在「配置 → 教学周设置」维护）。
+ * 教学周全局总周数（biz_config: teaching.week.count，管理员在「基础数据 → 学期 → 编辑」维护；
+ * ★ 2026-12-11 起该设置从「系统配置」迁到学期弹窗）。
  * null = 还没取到 / 端点不可用 ⇒ 各处沿用历史兜底值，不阻塞页面。
  * ★ 2026-11-12：加这个 ref 是为了收口「一个学校几个周数」的分歧 —— 此前
  *   自动排课写死 18、教学周设置缺省 16、学期起止算出来 20，三处各说各话。
@@ -1915,7 +1916,7 @@ const poolColumns = computed(() => {
     {
       key: 'configured' as PoolColKey,
       title: '待排课程',
-      hint: '本周还没排满的教学班，可自动排课或直接拖到课表',
+      hint: '本周待排',
       icon: 'check',
       blank: !total
         ? '本周课程已全部排入课表'
@@ -1931,7 +1932,7 @@ const poolColumns = computed(() => {
     {
       key: 'unconfigured' as PoolColKey,
       title: '未配置课程',
-      hint: '可手动排课；配好教师·排课设置（必修课还要面向班级）后才可自动排课',
+      hint: '需补齐配置',
       icon: 'alert-triangle',
       blank: !total
         ? '本周课程已全部排入课表'
@@ -2467,8 +2468,7 @@ function showCardTip(el: HTMLElement | undefined, s: ScheduleCell, weekday: numb
   cardTipEl.value = el;
   cardTipLines.value = cardLines(s);
   const n = cellListAt(weekday, periodSeq).length;
-  cardTipHint.value =
-    `同节次共 ${n} 节 · 拖到空格=移动 · 拖到别的教师的课次=并入/互换 · 拖到同一教师的课次=互换`;
+  cardTipHint.value = `同节次共 ${n} 节`;
   cardTipVisible.value = true;
 }
 function hideCardTip() {
@@ -3435,41 +3435,37 @@ const classListOptions = computed(() => {
 });
 const detailSaving = ref(false);
 
+/**
+ * 2026-12-11：课次归属（专业/班级/教师/教室）在弹窗里只读展示，这里把 id 翻成名称。
+ * 找不到就退回原值，避免出现空白让人误以为"没填"。
+ */
+function teacherLabelOf(id: string | number | undefined | null) {
+  if (id === undefined || id === null || id === '') return '—';
+  return teacherList.value.find(t => String(t.value) === String(id))?.label || String(id);
+}
+function roomLabelOf(id: string | number | undefined | null) {
+  if (id === undefined || id === null || id === '') return '—';
+  return roomOptions.value.find(o => String(o.value) === String(id))?.label || String(id);
+}
+
 /*
  * 详情弹窗教师改为可下拉手选（2026-11-11 · 录音 A2）。
  * 原 `detailTeacher` computed（只读展示 + 「失效条件：允许代课/换教师」）已按该条件移除——
  * 现在教师取 `editForm.teacherId`，与教室/班级同一条保存链路（saveDetail → moveSchedule）。
  */
 
-/** 与原值比对，没改就不让点保存（避免无意义写库） */
+/** 与原值比对，没改就不让点保存（避免无意义写库）。
+ *  2026-12-11：专业/班级/教师 已改只读，弹窗内可改的只有「教室」和「备注」。 */
 const detailDirty = computed(() => {
   const c = detailCell.value;
   if (!c) return false;
   const cur = c.classroomId === undefined || c.classroomId === null ? '' : String(c.classroomId);
-  // 2026-11-11：教师恢复可改（录音 A2），dirty 判定必须同步纳入——否则换了老师按钮还是不亮
-  const curTeacher = c.teacherId === undefined || c.teacherId === null ? '' : String(c.teacherId);
-  return (
-    editForm.classroomId !== cur ||
-    editForm.remark !== (c.note ?? '') ||
-    editForm.clazzName !== (c.clazzName ?? '') ||
-    editForm.teacherId !== curTeacher
-  );
+  return editForm.classroomId !== cur || editForm.remark !== (c.note ?? '');
 });
 
-/** 详情弹窗班级选项：按选中专业过滤（专业来自班级主表映射或班级名前缀推断）；未选专业=全部 */
-const filteredClassOptions = computed(() => {
-  if (!editForm.major) return classListOptions.value;
-  return classListOptions.value.filter(n => clazzMajorMap.value[n] === editForm.major || majorOf(n) === editForm.major);
-});
-/** 切换专业后，已选班级若不属于新专业则清空 */
-watch(
-  () => editForm.major,
-  () => {
-    if (editForm.clazzName && editForm.major && !filteredClassOptions.value.includes(editForm.clazzName)) {
-      editForm.clazzName = '';
-    }
-  }
-);
+/** 详情弹窗只读展示：专业/班级/教师/教室都不可在弹窗内改，故不再维护「按专业过滤班级」。
+ *  2026-12-11 删除 filteredClassOptions 与 major 变化监听：班级已只读，监听若触发会把
+ *  editForm.clazzName 清空，保存时把 target_class 写没了。 */
 
 function openDetail(cell: ScheduleCell) {
   detailCell.value = cell;
@@ -3527,15 +3523,14 @@ async function saveLessonStatus() {
   try {
     await updateLessonStatus(detailCell.value.scheduleId, {
       lessonStatus: lessonForm.lessonStatus,
-      substituteTeacherId: lessonForm.lessonStatus === 'canceled' ? null : lessonForm.substituteTeacherId || null,
+      // 2026-12-11：代课功能已下线（业主口径：代课要在教师端体现，本期不改教师端）——
+      // 管理端不再传代课教师，后端也一律忽略该字段。
+      substituteTeacherId: null,
       adjustReason: lessonForm.adjustReason || null
     });
     // 就地更新弹窗里的行（课表网格由 load(true) 重拉）
     detailCell.value.lessonStatus = lessonForm.lessonStatus;
     detailCell.value.adjustReason = lessonForm.adjustReason || undefined;
-    detailCell.value.substituteTeacherId = lessonForm.substituteTeacherId
-      ? String(lessonForm.substituteTeacherId)
-      : undefined;
     ElMessage.success(
       lessonForm.lessonStatus === 'canceled'
         ? '已停课（课表保留标注，该时段教师/教室已释放）'
@@ -3587,10 +3582,9 @@ async function saveDetail() {
       durationMin: period.duration,
       weekday,
       periodNo: period.seq,
+      // 2026-12-11：专业/班级/教师在弹窗内只读 ⇒ 不发；教室仍可改，照常下发。
       classroomId: editForm.classroomId || undefined,
-      remark: editForm.remark,
-      targetClass: editForm.clazzName.trim(),
-      teacherId: editForm.teacherId || undefined
+      remark: editForm.remark
     });
     if (res?.conflict) {
       ElMessage.warning(`调整未保存：${res.conflictMsg || '该时段教师、教室或班级已被占用'}`);
@@ -5412,8 +5406,8 @@ function openAuto() {
   if (!autoEntries.value.length) {
     ElMessage.warning(
       autoNotConfigured.value
-        ? `待排池里的 ${autoNotConfigured.value} 条课都属于「未配置课程」：自动排课只收教师、班级、排课设置都齐的课，本次没有可自动排的对象。这些课可以直接在待排池里手动排（点卡片打开表单，或拖到课表格子）；想批量自动排，先到「课程管理 → 课程详情 → 课程配置」给每条教学班点「编辑教学班」，选好授课教师与上课班级并保存节奏`
-        : '待排池里的签都对应「课程已在课表上」的放回记录，没有需要排的课；若要整门重排，先把该课全部节次放回'
+        ? `待排池里的 ${autoNotConfigured.value} 条课都未配置完整，本次没有可自动排的对象`
+        : '待排池里没有需要排的课'
     );
     return;
   }
@@ -6157,7 +6151,7 @@ watch(
        「东西不见了但没解释」比报错更让人迷惑 ⇒ 页面顶部直接说明缺什么 -->
   <div v-if="readOnly" class="readonly-banner" role="status">
     <ZkIcon name="lock" :size="15" style="flex: none" />
-    <span>当前账号对课表为<b>只读</b>：没有排课 / 调整 / 发布权限，拖动与相关按钮均不可用。如需编辑，请管理员在「角色管理」授予排课相关权限。</span>
+    <span>当前账号对课表只读，如需编辑请联系管理员授权。</span>
   </div>
   <div class="page-head">
     <h1>智能排课</h1>
@@ -6183,7 +6177,7 @@ watch(
         v-if="canCreate"
         class="btn btn-outline"
         type="button"
-        title="课程配置：指定课程、教师、班级与排课节奏（周范围/每周节数/总课时）——上课时间由自动排课生成，这里不选；也可把下方待排课程拖进课表格子手动排"
+        title="新建课次"
         @click="openCreate(null, null)"
       >
         <ZkIcon name="pencil" :size="16" style="margin-right: 4px" />手动排课
@@ -6194,12 +6188,12 @@ watch(
         v-if="canClazzPool"
         class="btn btn-outline"
         type="button"
-        title="按行政班整建制排课：选一个班，拉出本学期面向该班的必修课清单，逐门自动排入课表"
+        title="按行政班排必修课"
         @click="openClazzPool"
       >
         <ZkIcon name="layers" :size="16" style="margin-right: 4px" />按班排课
       </button>
-      <button v-if="canAuto" class="btn btn-primary" title="把待排课程自动找空闲时段排入课表" @click="openAuto">
+      <button v-if="canAuto" class="btn btn-primary" title="自动排课" @click="openAuto">
         <ZkIcon name="zap" :size="16" style="margin-right: 4px" />自动排课
       </button>
     </div>
@@ -6319,7 +6313,6 @@ watch(
           {{ poolCourseDoneCards }} 个整学期课时已排完）</template></template>
         <template v-if="poolFilterExcluded">· 另有 {{ poolFilterExcluded }} 节被筛选排除</template>
         <template v-if="poolColumnFiltered">· 栏内筛选再挡掉 {{ poolColumnFiltered }} 张</template>
-        —— 拖到下方课表格子完成排课
       </span>
       <span class="spacer" style="flex: 1"></span>
       <button class="btn btn-outline btn-sm" title="展开待排课程" @click="openPoolPanel">
@@ -6400,7 +6393,7 @@ watch(
                 <span
                   v-if="c.count > 1"
                   class="badge chip-badge chip-count"
-                  :title="`该课有 ${c.count} 节待排（来自「放回」的课次记录）：拖一次排回一节，点卡片可只排其中一节`"
+                  :title="`该课有 ${c.count} 节待排`"
                 >×{{ c.count }} 节</span>
                 <!-- 未配置原因角标（2026-11-16）：从「未配置」三个字改成**缺什么就写什么**——
                      缺排课设置 / 未配 1/2 / 缺教师 / 缺班级 / 缺教师·班级 / 未建开课。
@@ -6423,20 +6416,20 @@ watch(
                 <span
                   v-if="multiOffering(c)"
                   class="badge badge-neutral chip-badge"
-                  :title="`这门课共 ${c.offeringTotal ?? c.offeringCount} 个教学班（各有教师/班级/节奏），本卡是第 ${c.offeringIdx} 个：「排到本周」「自动排课」只排这一个班`"
+                  :title="`课程共 ${c.offeringTotal ?? c.offeringCount} 个教学班，本卡第 ${c.offeringIdx} 个`"
                 >教学班 {{ c.offeringIdx }}/{{ c.offeringTotal ?? c.offeringCount }}</span>
                 <!-- 本周已排节数（2026-11-23）：排满的课不再从池里消失，用节数说明它就在课表上。
                      与「已在课表」是两条不同的信息：这里是本周真课次，后者是放回留下的软删签。 -->
                 <span
                   v-if="c.weekPlaced"
                   class="badge badge-neutral chip-badge"
-                  :title="`本周课表里已有 ${c.weekPlaced} 节。要改时间请到右侧课表拖动或先放回待排；「排到本周」可继续补排剩余节次`"
+                  :title="`本周已排 ${c.weekPlaced} 节；改时间请拖动课表或先放回待排`"
                 >本周已排 {{ c.weekPlaced }} 节</span>
                 <!-- 重复排课入口的可视化（2026-10-30 P0-A）：这门课还在课表上，这张签是放回留下的软删记录 -->
                 <span
                   v-else-if="c.inSchedule"
                   class="badge badge-warning chip-badge"
-                  title="该课程在课表上已有课次，这张签是「放回」留下的记录。自动排课默认跳过它（否则会把整门课重排一遍）；要整门重排请先把该课全部节次放回"
+                  title="该课程在课表上已有课次，此签为放回记录；自动排课会跳过它"
                 >已在课表</span>
               </div>
               <!-- 排到本周（2026-11-16 业主）：不用挑具体格子，后端在这周内自动找空位。
@@ -6445,7 +6438,7 @@ watch(
                 type="button"
                 class="chip-place-week"
                 :disabled="placingKey === c.key"
-                :title="'在本周内自动找空位排 1 节（避开教师/教室/班级冲突）'"
+                :title="'本周自动排 1 节'"
                 @click.stop="placeInCurrentWeek(c)"
               >
                 <ZkIcon name="zap" :size="11" />
@@ -6469,14 +6462,14 @@ watch(
         <div v-if="col.key === 'configured' && poolWeekDoneStats.cards" class="pool-gap-foot">
           <ZkIcon name="check" :size="12" />
           <span>
-            {{ poolWeekDoneStats.cards }} 个教学班不在待排（本周已排满<template v-if="poolCourseDoneCards">或整学期课时已排完</template>）—— 要改时间请到右侧课表拖动，或把那一节放回待排
+            {{ poolWeekDoneStats.cards }} 个教学班本周已排满
           </span>
         </div>
       </section>
     </div>
     <div v-else class="pool-empty">
       <ZkIcon name="check" :size="14" />
-      课程池为空（后端课程列表未返回数据）
+      课程池为空
     </div>
   </div>
 
@@ -6487,11 +6480,7 @@ watch(
   >
     <div v-if="draggingCell" class="move-hint">
       <ZkIcon name="move" :size="14" />
-      <span>
-        正在拖动「<b>{{ draggingCell.courseName }}</b>」：放到<b>空格子</b>，这节就改到那个时间上课；
-        放到<b>别的教师的课次</b>上，放开后可选<b>并入这一节</b>或<b>互换上课时间</b>；
-        放到<b>同一教师的课次</b>上，只能<b>互换上课时间</b>
-      </span>
+      <span>拖动中：放到空格移动；放到已有课可并入或互换。</span>
     </div>
     <!-- 翻周条：课表上方——上一周贴左 · 日期范围+本周按钮居中 · 下一周贴右 -->
     <div class="week-pager">
@@ -6759,7 +6748,7 @@ watch(
             class="btn btn-outline"
             type="button"
             :disabled="!historyStack.length || busy"
-            title="列出本次打开页面后的每一步调整；点某一步 = 连撤到这一步之前"
+            title="点一步回退到该步之前"
           >
             本次调整记录（{{ historyStack.length }}）<i class="icaret" aria-hidden="true"></i>
           </button>
@@ -6773,7 +6762,7 @@ watch(
           class="btn btn-outline"
           type="button"
           :disabled="!historyStack.length || busy"
-          :title="undoLabel ? `撤回上一步：${undoLabel}` : '暂无可撤回的调整（仅记录本次打开页面后的操作）'"
+          :title="undoLabel ? `撤回：${undoLabel}` : '暂无可撤回的调整'"
           @click="undoLast"
         >
           <ZkIcon name="undo-2" :size="16" style="margin-right: 4px" />撤回
@@ -6787,7 +6776,7 @@ watch(
           class="btn btn-outline"
           :class="{ 'btn-primary': viewMode === v.m }"
           type="button"
-          :title="`按${v.t}看本周谁占了几节、谁的课撞了（点同一按钮退出）`"
+          :title="`按${v.t}查看`"
           @click="setViewMode(v.m)"
         >
           {{ v.t }}视角
@@ -6816,13 +6805,12 @@ watch(
       <span class="row small"><i class="legend-dot ok"></i>正常</span>
       <span class="row small"><i class="legend-dot conf"></i>冲突</span>
       <span class="row small"><i class="legend-dot drop"></i>可放置（拖动中）</span>
-      <span class="small muted">拖动调课：拖到空格即移动 · 拖到已有课可并入或互换（同一教师只能互换）</span>
       <span class="spacer" style="flex: 1"></span>
       <button
         v-if="canRemoveSch"
         class="btn btn-outline"
         :disabled="!allCells.length"
-        title="按课程把课次批量退回待排池（可选整学期 / 本周），与单节放回同一个软删端点"
+        title="按课程批量退回待排"
         @click="openReturn"
       >
         <ZkIcon name="undo-2" :size="13" style="margin-right: 4px" />批量放回
@@ -6833,9 +6821,7 @@ watch(
 
   <!-- 批量放回待排（2026-10-30）：按课程聚合的批量入口，补「取消整门课要拖 21 次」的缺口 -->
   <el-dialog draggable v-model="returnVisible" title="批量放回待排" width="560px" :close-on-click-modal="!returnRunning">
-    <p class="small" style="margin-top: 0">
-      把选中课程的课次退回待排池（<b>软删</b>，之后可用自动排课或拖拽重新排）。只影响所选范围内的课次。
-    </p>
+    <p class="small" style="margin-top: 0">把选中课程的课次退回待排池。</p>
     <div class="detail-row">
       <span class="detail-k">范围</span>
       <div class="row" style="flex: 1; min-width: 0; gap: 6px; align-items: center">
@@ -6902,43 +6888,18 @@ watch(
       <div class="detail-row"><span class="detail-k">课程码</span><span>{{ detailCell.courseCode || '—' }}</span></div>
       <div class="detail-row">
         <span class="detail-k">专业</span>
-        <el-select
-          v-model="editForm.major"
-          placeholder="全部专业（可先选专业再选班级）"
-          clearable
-          filterable
-          style="flex: 1; min-width: 0"
-        >
-          <el-option v-for="o in majorOptions" :key="o.value" :label="o.label" :value="o.value" />
-        </el-select>
+        <!-- 2026-12-11（业主口径）：专业/班级/教师 只读，教室可改。
+             专业与班级是排课时的归属，改了会让同一门课在不同周挂不同班，课表/考勤/成绩口径全乱；
+             教师只读 —— 临时换人上课用下方「代课教师」，那是"这一节谁上"，不改课程归属教师。 -->
+        <span>{{ editForm.major || '—' }}</span>
       </div>
       <div class="detail-row">
         <span class="detail-k">班级</span>
-        <el-select
-          v-model="editForm.clazzName"
-          placeholder="未填班级"
-          clearable
-          filterable
-          style="flex: 1; min-width: 0"
-        >
-          <el-option v-for="n in filteredClassOptions" :key="n" :label="n" :value="n" />
-        </el-select>
+        <span>{{ detailCell.clazzNames?.length ? detailCell.clazzNames.join('、') : detailCell.clazzName || '—' }}</span>
       </div>
       <div class="detail-row">
         <span class="detail-k">教师</span>
-        <!-- 2026-11-11 恢复可改（录音 A2）：原先「教师 = 提交三重认证的老师，弹窗内不可改」，
-             正是注释里写的失效条件「产品将来允许代课/换教师」被触发了。
-             后端 moveSchedule 的 ScheduleUpdateBo 本就支持传 teacherId 换教师。 -->
-        <!-- ★ 2026-12-10：去掉 clearable。后端 ScheduleUpdateBo 的语义是「null=沿用原值」，
-             清空发过去等于没改，但页面会提示「课次已调整」—— 静默失败。要换人只能选另一个教师。 -->
-        <el-select
-          v-model="editForm.teacherId"
-          placeholder="未指定教师"
-          filterable
-          style="flex: 1; min-width: 0"
-        >
-          <el-option v-for="t in teacherList" :key="t.value" :label="t.label" :value="t.value" />
-        </el-select>
+        <span>{{ teacherLabelOf(editForm.teacherId) }}</span>
       </div>
       <div class="detail-row">
         <span class="detail-k">教室</span>
@@ -6965,9 +6926,8 @@ watch(
           <template v-else>
             <div class="small">{{ weeklyCheck.text }}</div>
             <div v-if="weeklyCheck.uneven" class="small" style="color: var(--warning, #b45309); line-height: 1.7">
-              各周节数不均：翻到缺节的那一周，把「待排课程」签拖到空格（或点空格新增）即可补齐
+              各周节数不均，可翻到缺节的周补齐
             </div>
-            <div class="small muted">以当前显示周为第 1 周向后统计 25 周（已放回待排的课次不计）</div>
           </template>
         </div>
       </div>
@@ -6980,8 +6940,9 @@ watch(
           style="flex: 1; min-width: 0"
         />
       </div>
-      <!-- 批次6 课次调整（B-10）：停课/补课/代课结构化，替代纯 remark 文字。
-           停课=课表保留并标注、冲突检测让位；补课=补出来的课次标「补课」；恢复正常=清空代课与原因。 -->
+      <!-- 批次6 课次调整（B-10）：停课/补课结构化。
+           停课=课表保留并标注、该时段真正让给别的课；补课=补出来的课次标「补课」；恢复正常=清空原因。
+           2026-12-11：代课教师入口已下线（业主口径：代课须在教师端体现，本期不改教师端）。 -->
       <div class="detail-row">
         <span class="detail-k">课次状态</span>
         <div style="flex: 1; min-width: 0">
@@ -6991,20 +6952,11 @@ watch(
               <el-radio-button value="canceled">停课</el-radio-button>
               <el-radio-button value="makeup">补课</el-radio-button>
             </el-radio-group>
-            <el-select
-              v-model="lessonForm.substituteTeacherId"
-              placeholder="代课教师（可选）"
-              clearable
-              filterable
-              size="small"
-              style="width: 158px"
-              :disabled="!canLessonStatus || lessonForm.lessonStatus === 'canceled'"
-            >
-              <el-option v-for="t in teacherList" :key="t.value" :label="t.label" :value="t.value" />
-            </el-select>
             <el-button v-if="canLessonStatus" size="small" type="primary" plain :loading="lessonSaving" @click="saveLessonStatus">
               保存状态
             </el-button>
+          </div>
+          <div class="small muted" style="margin-top: 4px">
           </div>
           <el-input
             v-if="lessonForm.lessonStatus !== 'normal'"
@@ -7024,10 +6976,6 @@ watch(
           </div>
         </div>
       </div>
-      <p v-if="canUpdate || canSwap" class="move-hint">
-        <ZkIcon name="move" :size="14" />
-        <span>拖动这张卡片即可改上课时间：<b>拖到空格即移动 · 拖到别的教师的课可并入或互换 · 拖到同一教师的课只能互换</b></span>
-      </p>
     </template>
     <template #footer>
       <div style="display: flex; justify-content: space-between; width: 100%">
@@ -7048,7 +6996,7 @@ watch(
         <span>
           <el-button @click="detailVisible = false">关闭</el-button>
           <el-button v-if="canUpdate" type="primary" :loading="detailSaving" :disabled="!detailDirty" @click="saveDetail">
-            保存调整
+            保存备注
           </el-button>
         </span>
       </div>
@@ -7057,27 +7005,20 @@ watch(
 
   <!-- 「并入 或 互换」二选一：拖已有课次落到**不同教师**的课次卡片上时弹出 -->
   <el-dialog draggable v-model="choiceVisible" title="这两节课怎么处理？" width="500px">
-    <p class="choice-lead">
-      你把「<b>{{ choiceFrom?.courseName || '该课次' }}</b>」（{{
-        choiceFrom?.teacherName || '未填教师'
-      }}）拖到了 <b>{{ slotText(choiceTo) }}</b> 已有的一节课上。两节课教师不同，两种做法都可行，请选一个：
-    </p>
+    <p class="choice-lead">请选择处理方式：</p>
     <div class="choice-opts">
       <button class="choice-opt" @click="applyChoice('join')">
         <ZkIcon name="plus" :size="16" />
         <b>并入这一节</b>
         <span>
-          「{{ choiceFrom?.courseName || '该课次' }}」也排到 {{ slotText(choiceTo) }}，与「{{
-            choiceTo?.courseName || '该课次'
-          }}」<b>同一时段</b>；原来那节课<b>不动</b>
+          「{{ choiceFrom?.courseName || '该课次' }}」与「{{ choiceTo?.courseName || '该课次' }}」同时段上课
         </span>
       </button>
       <button class="choice-opt is-warn" @click="applyChoice('swap')">
         <ZkIcon name="arrow-left-right" :size="16" />
         <b>互换上课时间</b>
         <span>
-          两节课的<b>上课时间对调</b>：{{ slotText(choiceFrom) }} ⇄ {{ slotText(choiceTo) }}；
-          课程 / 教师 / 教室各跟各的课
+          两节课的上课时间对调：{{ slotText(choiceFrom) }} ⇄ {{ slotText(choiceTo) }}
         </span>
       </button>
     </div>
@@ -7115,7 +7056,7 @@ watch(
         :key="c.key"
         class="panel-card"
         :draggable="canCreate"
-        :title="canCreate ? `拖到课表格子完成排课：${c.courseName}` : '只读：当前账号无新建课次权限'"
+        :title="canCreate ? '拖到课表格子排课' : '只读：无新建课次权限'"
         @dragstart="onDragStart(c, $event)"
         @dragend="onDragEnd"
       >
@@ -7127,7 +7068,7 @@ watch(
         <span
           v-if="c.inSchedule"
           class="badge badge-warning"
-          title="该课程在课表上已有课次，这张签是「放回」留下的记录。自动排课默认跳过它（否则会把整门课重排一遍）；要整门重排请先把该课全部节次放回"
+          title="该课程在课表上已有课次，此签为放回记录"
         >已在课表</span>
         <span
           v-if="multiOffering(c)"
@@ -7150,10 +7091,6 @@ watch(
         <ZkIcon name="check" :size="14" />没有匹配的待排课程
       </div>
     </div>
-    <p class="move-hint" style="margin-top: 10px">
-      <ZkIcon name="move" :size="14" />
-      <span>把课程<b>拖到课表的空格子</b>即可排课；也可以点「排课」按钮手动选时间。</span>
-    </p>
   </el-dialog>
 
   <!-- 新增课次（C-17 真接口，带冲突检查） -->
@@ -7164,18 +7101,18 @@ watch(
            选中学期后：用它的 startDate 锚定第 1 周，并用 startDate~endDate 算出结束周上限（#11）。
            2026-11-23：拖拽排课时默认收起（已取当前浏览学期），需要跨学期排课再展开高级设置。 -->
       <el-form-item v-if="!createPresetCell || advancedOpen" label="学期" required>
-        <el-select v-model="form.termId" placeholder="请选择学期（决定周次锚定与上限）" filterable style="width: 100%">
+        <el-select v-model="form.termId" placeholder="请选择学期" filterable style="width: 100%">
           <el-option v-for="t in terms" :key="t.termId" :label="t.name" :value="String(t.termId)" />
         </el-select>
         <div v-if="!terms.length" class="small" style="color: var(--warning, #b45309); width: 100%">
-          没有可选的学期——请先到「基础数据 → 学期」维护学期，否则无法排课
+          没有可选学期，请先到「基础数据 → 学期」维护
         </div>
         <div v-else-if="form.termId && !createTermWeeks" class="small" style="color: var(--warning, #b45309); width: 100%">
-          该学期未配置起止日期：周次只能以当前浏览周为第 1 周，结束周上限暂用 25——建议先到「基础数据 → 学期」补齐日期
+          该学期未配置起止日期，结束周上限暂用 25 周
         </div>
         <!-- 排到「非当前浏览学期」是合法用法（提前排下学期），但必须提前说清：保存后当前课表看不到 -->
         <div v-else-if="creatingOtherTerm" class="small muted" style="width: 100%">
-          该学期不是当前浏览的学期：保存后课次不会出现在当前课表，翻到该学期即可查看
+          保存后课次只在对应学期显示
         </div>
       </el-form-item>
       <el-form-item label="课程" required>
@@ -7189,11 +7126,7 @@ watch(
           class="small"
           style="color: var(--warning, #b45309); width: 100%"
         >
-          该课属于「未配置课程」（{{ cfgGapSentence(createCourseCfg.gaps) }}）：
-          <b>手动排课不受影响</b>，
-          <template v-if="createPresetCell">选好课程直接保存即可（按默认整学期、每周 1 节铺开，要改周次请展开「高级设置」）。</template>
-          <template v-else>按下面选好周范围即可保存（节次自动分配）。</template>
-          想以后用「自动排课」省事，到「课程管理 → 课程详情 → 课程配置」点「编辑教学班」补齐授课教师与上课班级（<b>选修课可不填班级</b>），并保存节奏。
+          该课未配置完整（{{ cfgGapSentence(createCourseCfg.gaps) }}），手动排课不受影响。
         </div>
       </el-form-item>
       <!-- 教学班切换（2026-11-23）：同一门课可以有多个「教师 + 班级」组合（两个老师各带一个班），
@@ -7219,11 +7152,6 @@ watch(
           <button type="button" class="cfg-offer-add" @click="startNewConfigOffering">
             <ZkIcon name="plus" :size="12" /> 新增教学班
           </button>
-        </div>
-        <div class="small muted" style="width: 100%">
-          {{ cfgElective
-            ? '同一门课可以由多位教师各带一拨学生：点「新增教学班」换教师，各条独立配置节奏、独立排课。'
-            : '同一门课可以拆成多个教学班：换教师或换班级就点「新增教学班」，各条独立配置节奏、独立排课。' }}
         </div>
       </el-form-item>
       <!-- 拖拽排课（2026-11-23 业主口径）：点格子的「+」只该选课程。教师、班级、周次都是排课上下文，
@@ -7267,19 +7195,11 @@ watch(
           <el-option v-for="t in createTeacherOptions" :key="t.value" :label="t.label" :value="t.value" />
         </el-select>
         <div class="small muted" style="width: 100%">
-          <template v-if="capAutoTeacherId && form.teacherId === capAutoTeacherId">
-            该课程只有 1 位有授课资格的教师，已自动带出；如需更换请勾选下方「显示全部教师」
-          </template>
-          <template v-else-if="form.courseId && autoTeacherId && form.teacherId === autoTeacherId">
-            已按课程带出授课教师，可改选其他教师
-          </template>
-          <template v-else-if="!teacherList.length">
-            教师列表未取到——可点工具栏刷新后重试，或先到「基础数据 → 教师」确认有教师账号
-          </template>
-          <template v-else-if="capTeacherIds && !showAllTeachers">
-            已按「该课程有资格的教师」收口（{{ createTeacherOptions.length }} 人），需要其他人请勾下方选项
-          </template>
-          <template v-else>候选为全部教师（该课程暂无资格登记，或已勾选显示全部）</template>
+          <template v-if="capAutoTeacherId && form.teacherId === capAutoTeacherId">已自动带出唯一有资格的教师</template>
+          <template v-else-if="form.courseId && autoTeacherId && form.teacherId === autoTeacherId">已按课程带出教师</template>
+          <template v-else-if="!teacherList.length">教师列表未取到，可刷新重试</template>
+          <template v-else-if="capTeacherIds && !showAllTeachers">候选：有该课程资格的教师（{{ createTeacherOptions.length }} 人）</template>
+          <template v-else>候选：全部教师</template>
         </div>
         <el-checkbox v-if="form.courseId && capTeacherIds" v-model="showAllTeachers" size="small" style="width: 100%">
           显示全部教师（含无该课程资格）
@@ -7300,9 +7220,6 @@ watch(
         >
           <el-option v-for="n in classListOptions" :key="n" :label="n" :value="n" />
         </el-select>
-        <div class="small muted" style="width: 100%">
-          选多个班表示这些班同一时段一起上课（合班）。三个班若要分开上、各自排时间，需为每个班单独建课。
-        </div>
       </el-form-item>
       <el-form-item v-else-if="advancedOpen" label="上课班级">
         <!-- 业主口径：班级可不选（选修课常不绑班），所以不挂 required。
@@ -7348,7 +7265,6 @@ watch(
             @change="syncRepeatTotal"
             style="width: 110px"
           />
-          <span v-if="createPresetCell" class="small muted">大于 1 时可为每节分别选星期</span>
         </div>
         <!-- 排课设置 vs 本次只排节的差距（2026-11-23）：拖一次只落 1 节/周，课程配置是 2 节时
              总节次只有一半，不说清就会被当成"课时对不上"。
@@ -7358,10 +7274,8 @@ watch(
           class="small"
           style="color: var(--warning, #b45309); width: 100%"
         >
-          该课排课设置是<b>每周 {{ createCfgWeekLessons }} 节</b>；当前每周只排 {{ repeatForm.weekly }} 节，
-          总节次只有配置的
-          {{ Math.round((repeatForm.weekly / createCfgWeekLessons) * 100) }}%。要排满请把这里改成
-          {{ createCfgWeekLessons }}（第 2 节起需指定星期），或分多次拖到别的格子。
+          该课排课设置是<b>每周 {{ createCfgWeekLessons }} 节</b>；当前只排
+          {{ repeatForm.weekly }} 节（{{ Math.round((repeatForm.weekly / createCfgWeekLessons) * 100) }}%）。
         </div>
       </el-form-item>
       <!-- 单双周（2026-11-30 业主口径终版）：这里是**唯一**设置入口。
@@ -7424,9 +7338,8 @@ watch(
              不是弹窗里的起始周。原界面把周范围整行藏起来，用户没法确认补在哪一周，
              补完还得翻周去找。这里直接把目标周写出来。 -->
         <div v-if="createPresetCell && repeatForm.mode === 'once'" class="small muted" style="width: 100%">
-          只补 {{ browseWeekNo > 0 ? `第 ${browseWeekNo} 周` : '当前浏览这一周' }} 1 节 ·
-          {{ presetRoomName ? `教室 ${presetRoomName}` : '当格没有空闲教室，这节先不占教室（可在高级设置里指定）' }} ·
-          只插这一条，不改课程配置，该课已按配置排满也能补
+          只补 {{ browseWeekNo > 0 ? `第 ${browseWeekNo} 周` : '当前浏览这一周' }} 1 节
+          <template v-if="presetRoomName"> · 教室 {{ presetRoomName }}</template>
         </div>
         <!-- 周起止（2026-11-09 会议 #6）：显式表达「从第 N 周排到第 M 周」，
              取代原来的裸周数 times —— 后者起点被隐式固定，插班/半学期场景无法表达。
@@ -7462,8 +7375,7 @@ watch(
         <!-- 上限是谁定的要说清（2026-11-23）：现网开课记录的教学周（16 周）比教学周设置（18 周）短，
              默认按 18 周铺课时，第 17、18 周会被后端按「超出教学周」拒收，前端只显示「保存失败」。 -->
         <div v-if="courseWeekWindow" class="small muted" style="width: 100%">
-          该课开课记录排到第 {{ courseWeekWindow.from }}~{{ courseWeekWindow.to }} 周，周次上限按它收窄（教学周设置允许
-          {{ teachingWeekCount || createTermWeeks }} 周）；要排更长请先在课程详情里改开课记录的教学周。
+          周次上限按开课记录的第 {{ courseWeekWindow.from }}~{{ courseWeekWindow.to }} 周收窄
         </div>
         <!-- 拖拽模式的重复方式说明（功能性提示，保留）：配置模式的说明显然删掉了 -->
         <div v-if="createPresetCell && repeatForm.mode !== 'once'" class="small muted" style="width: 100%">
@@ -7478,8 +7390,8 @@ watch(
         >
           {{
             createTermAnchorMonday
-              ? `按学期锚定：单周=学期第 1、3、5…周，双周=第 2、4、6…周（第 1 周起于 ${fmt(createTermAnchorMonday)}，可在基础数据-学期修改起点）`
-              : '该学期未配置开始日期，隔周只能锚定当前浏览的周——请先翻到学期第 1 周再保存，或先到基础数据-学期补开始日期'
+              ? `按学期锚定单双周（第 1 周起于 ${fmt(createTermAnchorMonday)}）`
+              : '该学期未配置开始日期，请先到基础数据-学期补齐'
           }}
         </div>
         <!-- 校验不通过时把原因直接写在表单项里：只把按钮置灰、不说为什么，用户会反复试点 -->
@@ -7563,14 +7475,6 @@ watch(
   <!-- 自动排课（批次2 统一口径）：逐门调后端 auto-arrange（幂等），结束出报告 -->
   <el-dialog draggable v-model="autoVisible" title="自动排课" width="560px" :close-on-click-modal="!autoRunning">
     <template v-if="!autoReport">
-      <!-- 2026-11-27 业主：不在弹窗里选规则（原先那 7 个勾选框已撤掉），规则固定执行，只留一行提示。 -->
-      <div class="detail-row" style="margin-top: 0">
-        <span class="detail-k">规则</span>
-        <div class="small muted" style="flex: 1; min-width: 0; line-height: 1.7">
-          合班课（多班同堂）先排，再排其余课程；必修课不排晚课（9-10 节），选修课白天优先、占满才用晚课兜底；
-          同一老师一天优先只排一节，并尽量避开连续两天的早八；同一门课同周两节尽量隔天，且固定时段、固定教室。
-        </div>
-      </div>
       <!-- 外层筛选对候选课的作用（2026-11-03 业主需求：被筛选排除的课不参与自动排课）。
            必须显式报数：筛了某门课/某位老师后候选只剩 1~2 条，不提示会以为要排的课本来就这么少，
            排完就当排完了。这里同时给一个就地清筛选的出口。
@@ -7598,7 +7502,7 @@ watch(
       <div v-if="autoLockRoomId" class="detail-row">
         <span class="detail-k">教室</span>
         <div class="small" style="flex: 1; min-width: 0; line-height: 1.7">
-          已锁定「{{ autoLockRoom?.name || autoLockRoomId }}」：每节课都会排进这个教室，占不到就算排不进并列出原因；想自动配教室就先清掉教室筛选。
+          已锁定教室「{{ autoLockRoom?.name || autoLockRoomId }}」，每节课都会排进该教室。
         </div>
       </div>
       <!-- P0-A 护栏（2026-10-30）：池里会有「课程已在课表」的放回残留签（软删行一直成签），
@@ -7630,10 +7534,7 @@ watch(
       <div v-if="autoNotConfigured" class="detail-row">
         <span class="detail-k">未配置</span>
         <div class="small" style="flex: 1; min-width: 0; color: var(--warning, #b45309)">
-          还有 <b>{{ autoNotConfigured }}</b> 条课属于「未配置课程」（缺教师 / 必修课缺班级 / 缺排课设置 / 没有开课记录），
-          <b>不在本次候选里</b>；这些课<b>仍可手动排课</b>（待排池里点它或直接拖到格子）。
-          想让它们参与自动排课：到「课程管理 → 课程详情 → 课程配置」给每条教学班点「编辑教学班」，选好<b>授课教师</b>与<b>上课班级</b>（<b>选修课可不配班级</b>），
-          再保存节奏（总学时 / 每周节次 / 起始周）。
+          还有 <b>{{ autoNotConfigured }}</b> 条课未配置完整，不参与自动排课，仍可手动排。
         </div>
       </div>
       <!-- 逐条参与（2026-11-02）：勾选框决定这轮排不排这门课（业主需求）。
@@ -7689,13 +7590,6 @@ watch(
           </div>
         </div>
       </div>
-      <!-- 2026-11-30 业主问：「课已排满，想在某周单独补一节怎么办」——
-           自动排课按配置铺满就结束了，补单节走手动入口（点课表空格 + 仅本周一次），
-           这里直接把路径写出来，省得用户以为是功能缺失。 -->
-      <p v-if="autoEntries.length" class="small muted" style="margin: 8px 0 0; line-height: 1.7">
-        <b>已排满的课想单独补一节？</b>关掉本弹窗，直接<b>点课表里的空格</b>，
-        选那门课 + 重复方式「仅本周一次」保存即可：只插这一条课次，不改课程配置，也不受「已按配置排满」限制。
-      </p>
       <p v-if="autoProgress" class="small" style="margin: 12px 0 0">
         <ZkIcon name="refresh-cw" :size="13" style="margin-right: 4px" />{{ autoProgress }}
       </p>
@@ -7754,14 +7648,7 @@ watch(
 
   <!-- 按班成池（批次5 B-9）：选班 → 本学期必修课池 → 逐门自动排（复用 autoArrange 幂等） -->
   <el-dialog draggable v-model="poolVisible" title="按班排课（必修课整建制）" width="720px">
-    <p class="small" style="margin-top: 0">
-      选一个行政班，列出本学期面向该班的<b>必修课</b>（按开课记录的面向班级精确匹配）；逐门点「排课」会自动找空闲时段铺满教学周，
-      已排过的周自动跳过（重复执行不产生重复课）。班级下拉来自班级主表，没登记的班先去「基础数据 → 班级」补档。
-    </p>
-    <p class="small muted" style="margin: -4px 0 8px">
-      选修课不在这张表里：它的「面向班级」只是<b>可报名范围</b>，课本身不属于某个行政班，按班匹配永远拉不到。
-      本学期的选修开课都在下面单独一块，可以直接排。
-    </p>
+    <p class="small" style="margin-top: 0">选一个行政班，列出本学期面向该班的必修课。</p>
     <div class="detail-row">
       <span class="detail-k">班级</span>
       <div style="flex: 1; min-width: 0">
@@ -7813,7 +7700,7 @@ watch(
         </el-table-column>
       </el-table>
       <p v-if="!poolLoading && !poolRows.length" class="small muted" style="margin: 8px 0 0">
-        本学期没有面向「{{ poolClazzName || '该班' }}」的必修开课记录（先到课程管理给课程登记面向班级与开课）。
+        本学期没有面向「{{ poolClazzName || '该班' }}」的必修开课记录。
       </p>
     </template>
 
@@ -7821,7 +7708,6 @@ watch(
     <div class="pool-elective">
       <div class="pool-elective-head">
         <b>选修课（本学期 {{ poolElectives.length }} 门开课）</b>
-        <span class="small muted">不按班归属 · 排一次全校共用一套课表</span>
       </div>
       <el-table v-if="poolElectives.length" :data="poolElectives" height="200" size="small">
         <el-table-column prop="courseName" label="课程" min-width="150" show-overflow-tooltip />
@@ -7852,7 +7738,7 @@ watch(
         </el-table-column>
       </el-table>
       <p v-else class="small muted" style="margin: 6px 0 0">
-        本学期没有选修开课（选修课需先在「课程管理」建课并开课；没配班级也能开课）。
+        本学期没有选修开课。
       </p>
     </div>
 
@@ -7868,7 +7754,7 @@ watch(
   <el-dialog draggable v-model="roomsVisible" title="所有教室" width="880px">
     <div class="rooms-head">
       <el-input v-model="roomKeyword" placeholder="搜索名称 / 编码 / 位置 / 设备" clearable style="width: 260px" />
-      <span class="small muted">共 {{ roomsFiltered.length }} 间教室（关键字即时过滤）</span>
+      <span class="small muted">共 {{ roomsFiltered.length }} 间教室</span>
     </div>
     <el-table :data="roomsFiltered" height="420" size="small">
       <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip>
