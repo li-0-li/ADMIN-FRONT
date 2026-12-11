@@ -67,7 +67,19 @@ async function onLogin() {
     // 管理端登录后固定回「后台管理」。
     // 不再读 ?redirect=：token 过期被踢回登录时 URL 会带上次停留页，
     // 导致登录后落到课程总览等业务页，与「管理员登进来应看到后台管理」的预期不符。
-    router.replace('/admin/dashboard');
+    const target = router.resolve('/admin/dashboard').href;
+    try {
+      await router.replace('/admin/dashboard');
+    } catch {
+      window.location.assign(target);
+      return;
+    }
+    // 旧标签页里缓存的旧 chunk 可能已随重新构建被删除，懒加载失败时
+    // router.replace 会静默留在登录页（提示已弹“登录成功”）。此时强制整页
+    // 跳到后台，重新拉 index 与 chunk。
+    if (router.currentRoute.value.path === '/login') {
+      window.location.assign(target);
+    }
   } catch (error) {
     ElMessage.error((error as Error)?.message ?? '登录失败');
     if (captcha.enabled) {

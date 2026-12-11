@@ -1,1 +1,0 @@
-import{D as e,P as t,z as n}from"./index-BaQmlYCn.js";import{t as r}from"./PeopleManager-C5O3PM1s.js";var i=t({__name:`index`,setup(t){return(t,i)=>(n(),e(r,{mode:`student`}))}});export{i as default};

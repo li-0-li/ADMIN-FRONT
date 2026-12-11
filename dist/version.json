@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "64deec73cb394368bbafef7f33f270cdb681e259",
-  "commitShort": "64deec7",
-  "commitTime": "2026-12-11T14:58:39+08:00",
-  "commitSubject": "feat(admin): 系统监控页去掉无数据源的占位块（业主口径 A）",
-  "buildTime": "2026-12-11T07:02:56.610Z",
+  "commit": "608651a220652a7af10d1073741ea91133957be7",
+  "commitShort": "608651a",
+  "commitTime": "2026-12-11T15:02:56+08:00",
+  "commitSubject": "build(admin): 重新打包装（version 对齐 64deec7，含监控页清理）",
+  "buildTime": "2026-12-11T07:04:15.983Z",
   "worktreeDirty": true,
   "builder": "vite/zk-build-version"
 }
