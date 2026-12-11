@@ -309,13 +309,8 @@ const memText = computed(() => {
   return total >= 1024 ? `${mb2gb(used)} / ${mb2gb(total)} GB` : `${used} / ${total} MB`;
 });
 
-const onlineText = computed(() => {
-  const n = num(status.value?.onlineUsers);
-  if (n == null) return '在线账号数 —';
-  // 后端约定 -1 = 取不到（Redis 不可达）。显示成「0 人」会把监控自己瞎掉说成系统很闲
-  if (n < 0) return '在线账号数取不到（Redis 不可达）';
-  return `全站在线账号 ${n} 人`;
-});
+// 2026-12-11（业主口径 A）：「当前上课课堂」占位卡删除后，这段在线文案不再被引用，一并移除。
+// （在线账号数仍以「服务器负载」里的在线用户行呈现。）
 
 const coreCount = computed(() => num(jvm.value.availableProcessors));
 
@@ -386,7 +381,8 @@ const loadRows = computed<LoadRow[]>(() => {
             : '— · 后端未提供'
           : `${diskPct}% · 可用 ${fmtMb(diskFree)} / 共 ${fmtMb(diskTotal)}`
     },
-    { key: 'net', name: '网络出口', pct: null, text: '— · 后端未提供（实训环境无此指标）' },
+    // 2026-12-11（业主口径 A）：去掉「网络出口」行 —— 后端从来没有该指标，
+    // 永远显示「— · 后端未提供」，留在负载条里只会让人以为采集中断了。
     {
       key: 'db',
       name: '数据库连接',
@@ -540,10 +536,9 @@ const statCards = computed<StatCard[]>(() => {
           : `${pa} 活跃 / ${pm} 最大${pw != null && pw > 0 ? ` · ⚠ ${pw} 排队` : ''}`
     });
   } else {
-    cards.push(
-      { key: 'live', label: '当前上课课堂', num: '—', muted: true, trend: onlineText.value, badge: '无端点' },
-      { key: 'err', label: '今日异常', num: '—', muted: true, trend: '后端未提供异常计数 · 见下方 ERROR 日志块' }
-    );
+    // 2026-12-11（业主口径 A）：删掉「当前上课课堂」「今日异常」两个占位指标。
+    // 这两项后端从来没有端点，旧包 fallback 时永远显示「—」，摆着只会让人以为监控坏了。
+    // 后端缺磁盘/连接池字段时，下面两张卡会自然显示「—」并注明缺什么，不需要占位卡凑数。
   }
   return cards;
 });
@@ -566,12 +561,13 @@ function probeSub(p: ProbeInfo | undefined, upSuffix = ''): string {
 }
 
 /**
- * 服务健康度卡。
- * 卡位来源：原型 6 卡（API 网关 / AI 服务 / MySQL / 文件存储 / 消息队列 / 直播投屏）
- * + 2026-10-30 业主批准新增的 **Redis** 卡（探活数据一直有——`status.redis` 与 db 同构，
- * 只因原型没画这卡位才一直显示不了；插在 MySQL 之后，同为「有真探活」的基础设施）。
- * 其中 AI 服务 / 文件存储 / 消息队列 / 直播投屏 4 项后端无探活端点 ⇒ unknown（灰点），
- * 不拿「正常」兜底。
+ * 服务健康度卡（2026-12-11 业主口径 A：只保留有真探活的）。
+ *
+ * <p>原来的 6 卡来自原型（API 网关 / AI 服务 / MySQL / 文件存储 / 消息队列 / 直播投屏）+ Redis。
+ * 其中 AI 服务 / 文件存储 / 消息队列 / 直播投屏 后端从来没有探活端点，页面上永远是灰点
+ * 「无监控端点」—— 摆着只会被当成"监控坏了"，按业主口径直接从页面去掉。
+ * 留下的是三条**有真数据**的：API 网关（本次请求成功即存活正证）、MySQL（探活 + 耗时）、
+ * Redis（读写探针 + 耗时）。
  */
 const healthCards = computed<HealthCard[]>(() => {
   const db = status.value?.db;
@@ -584,17 +580,13 @@ const healthCards = computed<HealthCard[]>(() => {
       state: status.value ? 'ok' : 'unknown',
       sub: status.value ? '本次请求成功' : '未取到'
     },
-    { key: 'ai', name: 'AI 服务', state: 'unknown', sub: '无监控端点' },
     { key: 'db', name: 'MySQL', state: probeState(db), sub: probeSub(db) },
     {
       key: 'redis',
       name: 'Redis',
       state: probeState(redis),
       sub: probeSub(redis, ' · 读写探针')
-    },
-    { key: 'oss', name: '文件存储', state: 'unknown', sub: '无监控端点' },
-    { key: 'mq', name: '消息队列', state: 'unknown', sub: '无监控端点' },
-    { key: 'live', name: '直播/投屏', state: 'unknown', sub: '无监控端点' }
+    }
   ];
 });
 
@@ -823,7 +815,8 @@ const trendHint = computed(() => {
               </div>
             </div>
             <div class="hair"></div>
-            <div class="pf-row"><span class="k">服务可用率（近 7 天）</span><b class="small">—</b></div>
+            <!-- 2026-12-11（业主口径 A）：「服务可用率（近 7 天）」删除 —— 后端没有可用率统计，
+                 这一行永远写死「—」，属于占位。运行时长有真数据（uptimeMs），保留。 -->
             <div class="pf-row last">
               <span class="k">运行时长</span>
               <b class="small">
@@ -832,16 +825,8 @@ const trendHint = computed(() => {
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-pad between head-tight">
-              <div class="card-title">当前上课课堂</div>
-            </div>
-            <!-- 不用 el-empty：本仓从没引入过它的默认插图，实测渲染成一个灰块 -->
-            <div class="center empty-box">
-              <div class="icon-box lg gap-icon"><ZkIcon name="list-checks" :size="24" /></div>
-              <div class="small muted">暂无数据。</div>
-            </div>
-          </div>
+          <!-- 2026-12-11（业主口径 A）：「当前上课课堂」整块删除 —— 后端没有上课中课堂的端点，
+               这块永远只有「暂无数据。」的空态，纯占位。要恢复需先有 /system/live-classes 之类的端点。 -->
         </div>
       </div>
 

@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "cf2eda229ba9c0261422895c5f3d3cc1d47934b4",
-  "commitShort": "cf2eda2",
-  "commitTime": "2026-12-11T14:35:06+08:00",
-  "commitSubject": "feat(admin): 清理页面提示文案，导出统一为先筛后导并补齐全部选项",
-  "buildTime": "2026-12-11T06:50:16.960Z",
+  "commit": "e15f41c72ef54eb04df67772dd41c892ce826f33",
+  "commitShort": "e15f41c",
+  "commitTime": "2026-12-11T14:50:29+08:00",
+  "commitSubject": "build(admin): 重建产物（导出筛选与提示清理）",
+  "buildTime": "2026-12-11T06:57:21.530Z",
   "worktreeDirty": true,
   "builder": "vite/zk-build-version"
 }
