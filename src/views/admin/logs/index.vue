@@ -5,10 +5,9 @@
       <button
         class="btn btn-outline"
         :disabled="exporting"
-        title="按当前筛选条件导出「全部匹配行」，不是只导当前页；单次上限 2000 条，超出时会明确提示只导出了前 2000 条"
-        @click="onExport"
+        @click="openExport"
       >
-        <ZkIcon name="download" :size="16" style="margin-right: 4px" />{{ exporting ? '导出中…' : '导出日志' }}
+        <ZkIcon name="download" :size="16" style="margin-right: 4px" />导出日志
       </button>
     </div>
   </div>
@@ -111,7 +110,7 @@
             v-for="r in rows"
             :key="tab + '-' + r.operId"
             class="log-row"
-            title="点击查看这条日志的全部字段"
+            title="查看详情"
             @click="detail = r"
           >
             <td class="mono small">
@@ -195,7 +194,6 @@
         <span class="empty-icon err"><ZkIcon name="alert-triangle" :size="22" /></span>
         <p class="empty-main">日志读取失败</p>
         <p class="small muted">{{ loadError }}</p>
-        <p class="small muted">若反复失败，请点下方重试；仍未恢复请联系系统管理员。</p>
         <button class="btn btn-outline" style="margin-top: 10px" @click="load">
           <ZkIcon name="refresh-cw" :size="14" style="margin-right: 4px" />重试
         </button>
@@ -228,9 +226,7 @@
        1. 「操作内容」是模块名 + 操作类型 + 请求方式 + 请求地址拼成的，后端不存自然语言描述；
        2. 「结果」只看 status（0 成功 / 非 0 失败），与 HTTP 状态码无关；
        3. 登录日志没有角色、设备字段（出参只有账号/IP/归属地/时间/状态），所以不设这两列。 -->
-  <p v-if="!loadError" class="caliber-line">
-    共 {{ total }} 条。点任意一行可查看详情；点操作人、模块名（或登录页签的账号、IP）可直接按它筛选。
-  </p>
+  <p v-if="!loadError" class="caliber-line">共 {{ total }} 条</p>
 
   <!-- 行详情抽屉：对照 CloudTrail 事件详情（给出完整事件记录）与 GitHub 审核日志条目。
        表格放不下的字段（日志 ID、完整请求地址、耗时等）都在这里，不再只靠 title 属性。
@@ -312,6 +308,75 @@
       </div>
     </template>
   </el-drawer>
+
+  <!-- 导出日志（先筛后导） -->
+  <el-dialog draggable v-model="exportVisible" title="导出日志" width="760px">
+    <el-form label-width="76px" label-position="left">
+      <el-form-item label="日志类型">
+        <el-radio-group v-model="exportForm.tab">
+          <el-radio value="operation">操作日志</el-radio>
+          <el-radio value="login">登录日志</el-radio>
+        </el-radio-group>
+      </el-form-item>
+      <el-form-item :label="exportForm.tab === 'operation' ? '操作人' : '账号 / IP'">
+        <el-input
+          v-model="exportForm.keyword"
+          :placeholder="exportForm.tab === 'operation' ? '操作人' : '账号或 IP'"
+          clearable
+          @keyup.enter="countExport"
+        />
+      </el-form-item>
+      <template v-if="exportForm.tab === 'operation'">
+        <el-form-item label="模块">
+          <el-input v-model="exportForm.module" placeholder="模块名" clearable />
+        </el-form-item>
+        <el-form-item label="操作类型">
+          <el-select v-model="exportForm.businessType" clearable style="width: 100%" placeholder="全部类型">
+            <el-option v-for="t in BUSINESS_TYPES" :key="t.value" :label="t.label" :value="t.value" />
+          </el-select>
+        </el-form-item>
+      </template>
+      <el-form-item label="结果">
+        <el-select v-model="exportForm.status" clearable style="width: 100%" placeholder="全部结果">
+          <el-option label="成功" :value="0" />
+          <el-option label="失败" :value="1" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="时间范围">
+        <el-date-picker
+          v-model="exportForm.dateRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          start-placeholder="开始"
+          end-placeholder="结束"
+          range-separator="~"
+          style="width: 100%"
+        />
+      </el-form-item>
+    </el-form>
+    <el-table v-if="exportRows.length" :data="exportRows" size="small" max-height="240" style="width: 100%; margin-top: 4px">
+      <el-table-column prop="operTime" label="时间" width="150" />
+      <el-table-column :label="exportForm.tab === 'operation' ? '操作人' : '账号'" prop="operName" width="110" show-overflow-tooltip />
+      <el-table-column v-if="exportForm.tab === 'operation'" prop="title" label="模块" min-width="130" show-overflow-tooltip />
+      <el-table-column label="结果" width="76">
+        <template #default="{ row }">
+          <span class="badge" :class="row.status === 0 ? 'badge-success' : 'badge-error'">
+            {{ row.status === 0 ? '成功' : '失败' }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column prop="operIp" label="IP" width="130" show-overflow-tooltip />
+    </el-table>
+    <div class="row between" style="margin-top: 8px">
+      <span class="small muted">{{ exportCounting ? '统计中…' : exportCount === null ? '—' : `共 ${exportCount} 条` }}</span>
+    </div>
+    <template #footer>
+      <el-button @click="exportVisible = false">取消</el-button>
+      <el-button type="primary" :loading="exporting" :disabled="!exportCount || exportCounting" @click="doExport">
+        导出
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
@@ -326,7 +391,7 @@
  *   - 导出是**前端按当前筛选重新拉一次**再生成 CSV，不是后端导出端点
  *     （`/api/v1/admin/export` 是报表导出，不吃这些筛选参数）。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import ZkIcon from '@/components/ZkIcon.vue';
 import { listLogs, listLogsForExport } from '@/api/admin/logs';
@@ -766,15 +831,26 @@ function csvCell(v: unknown) {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
-function buildCsv(list: LogRowVo[]) {
+function download(name: string, text: string) {
+  /** BOM：不加的话 Excel 打开中文表头是乱码 */
+  const blob = new Blob([`\ufeff${text}`], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function buildCsv(list: LogRowVo[], logTab: LogTab) {
   const head =
-    tab.value === 'operation'
+    logTab === 'operation'
       ? ['时间', '操作人', '模块', '操作类型', '请求方式', '请求地址', 'IP', '操作地点', '结果', '耗时(ms)']
       : ['时间', '账号', 'IP', '归属地', '结果'];
   const lines = [head.map(csvCell).join(',')];
   for (const r of list) {
     const row =
-      tab.value === 'operation'
+      logTab === 'operation'
         ? [
             r.operTime,
             r.operName,
@@ -793,38 +869,97 @@ function buildCsv(list: LogRowVo[]) {
   return lines.join('\r\n');
 }
 
-function download(name: string, text: string) {
-  /** BOM：不加的话 Excel 打开中文表头是乱码 */
-  const blob = new Blob([`\ufeff${text}`], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
+/* ---------------- 导出弹窗：先筛选要导出的日志，再导出 ---------------- */
+const exportVisible = ref(false);
+const exportForm = reactive({
+  tab: 'operation' as LogTab,
+  keyword: '',
+  module: '',
+  businessType: null as number | null,
+  status: null as number | null,
+  dateRange: null as [string, string] | null
+});
+const exportCount = ref<number | null>(null);
+const exportRows = ref<LogRowVo[]>([]);
+const exportCounting = ref(false);
+let exportCountTimer: number | undefined;
+
+function exportParams() {
+  return {
+    tab: exportForm.tab,
+    keyword: exportForm.keyword.trim(),
+    module: exportForm.module.trim(),
+    businessType: exportForm.businessType,
+    status: exportForm.status,
+    startTime: exportForm.dateRange?.[0] ?? '',
+    endTime: exportForm.dateRange?.[1] ?? ''
+  };
 }
 
-async function onExport() {
+function scheduleExportCount(delay = 250) {
+  if (exportCountTimer) window.clearTimeout(exportCountTimer);
+  exportCountTimer = window.setTimeout(countExport, delay);
+}
+
+async function countExport() {
+  exportCounting.value = true;
+  try {
+    const res = await listLogs({ ...exportParams(), page: 1, pageSize: 8 });
+    exportCount.value = res?.total ?? 0;
+    exportRows.value = res?.list ?? [];
+  } catch {
+    exportCount.value = null;
+    exportRows.value = [];
+  } finally {
+    exportCounting.value = false;
+  }
+}
+
+function openExport() {
+  exportForm.tab = tab.value;
+  exportForm.keyword = keyword.value;
+  exportForm.module = moduleName.value;
+  exportForm.businessType = businessType.value;
+  exportForm.status = status.value;
+  exportForm.dateRange = dateRange.value ? [...dateRange.value] : null;
+  exportVisible.value = true;
+  scheduleExportCount(0);
+}
+
+watch(
+  () => [exportForm.tab, exportForm.keyword, exportForm.module, exportForm.businessType, exportForm.status, exportForm.dateRange],
+  () => scheduleExportCount()
+);
+
+async function doExport() {
   if (exporting.value) return;
+  const hit = exportCount.value ?? 0;
+  if (!hit) {
+    ElMessage.warning('没有可导出的日志');
+    return;
+  }
   exporting.value = true;
   try {
-    const res = await listLogsForExport(currentQuery());
+    const res = await listLogsForExport({ ...exportParams(), page: 1, pageSize: 0 });
     const list = res?.list ?? [];
     if (!list.length) {
-      ElMessage.warning('当前筛选条件下没有可导出的日志');
+      ElMessage.warning('没有可导出的日志');
       return;
     }
     const all = res?.total ?? list.length;
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-    download(`系统日志-${tab.value === 'operation' ? '操作日志' : '登录日志'}-${stamp}.csv`, buildCsv(list));
-    /**
-     * 导出上限必须说出来：后端 pageSize 无上限校验，导出走 2000 条一次拉，
-     * 超出时只导出了前 2000 条。不提示的话，用户会拿一份少了一截的日志去做审计。
-     */
-    if (all > list.length) ElMessage.warning(`共 ${all} 条，本次只导出前 ${list.length} 条，请缩小时间范围分批导出`);
-    else ElMessage.success(`已导出 ${list.length} 条`);
+    download(
+      `系统日志-${exportForm.tab === 'operation' ? '操作日志' : '登录日志'}-${stamp}.csv`,
+      buildCsv(list, exportForm.tab)
+    );
+    if (all > list.length) {
+      ElMessage.warning(`共 ${all} 条，本次只导出前 ${list.length} 条`);
+    } else {
+      ElMessage.success(`已导出 ${list.length} 条`);
+    }
+    exportVisible.value = false;
   } catch (e) {
     ElMessage.error(`导出失败：${e instanceof Error ? e.message : String(e)}`);
   } finally {

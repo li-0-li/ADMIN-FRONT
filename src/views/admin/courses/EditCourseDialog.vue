@@ -241,8 +241,7 @@ async function submit() {
       </el-form-item>
       <el-form-item label="开课信息">
         <div>
-          <div class="field-tip">学期 / 教师 / 班级 / 排课节奏属「课程配置」，不在本弹窗内</div>
-          <el-button size="small" plain style="margin-top: 6px" @click="goConfig">
+          <el-button size="small" plain @click="goConfig">
             <ZkIcon name="settings" :size="13" style="margin-right: 4px" />去配置教学班
           </el-button>
         </div>

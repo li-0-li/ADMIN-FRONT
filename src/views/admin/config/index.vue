@@ -4,37 +4,37 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { onBeforeRouteLeave, RouterLink } from 'vue-router';
 import ZkIcon from '@/components/ZkIcon.vue';
 import {
-  getTeachingWeek,
   listConfigs,
   listWords,
-  probeTeachingWeek,
-  saveTeachingWeek,
   saveWord,
   updateConfigs,
   type ConfigItem,
-  type SensitiveWordVo,
-  type TeachingWeekOverride,
-  type TeachingWeekProbe
+  type SensitiveWordVo
 } from '@/api/admin/config';
 import { useUserStore } from '@/store/user';
 
 /**
  * 按钮级权限（与后端注解一一对应，2026-11-13 逐条从 controller 抄过来）：
- *   AdminSystemConfigController → admin:configs:edit / admin:config:teachingWeekEdit / admin:sensitive:add
+ *   AdminSystemConfigController → admin:configs:edit / admin:sensitive:add
  * 后端 `@ss.hasPermi` 已 113 端点全覆盖，所以这里只解决「看得见点不动」的 UX：
  * 没有权限就不渲染按钮，而不是点下去弹 403。超管（*:*:*）恒为 true，行为零变化。
  */
 const userStore = useUserStore();
 const canEditConfigs = computed(() => userStore.hasPermi('admin:configs:edit'));
-const canEditTeachingWeek = computed(() => userStore.hasPermi('admin:config:teachingWeekEdit'));
 const canEditWords = computed(() => userStore.hasPermi('admin:sensitive:add'));
 
 /**
  * 系统配置页（/admin/config）：
- * ① 业务配置（biz_config 25 键 × 6 组，valueType 驱动控件形态）——批量保存只发 dirty 键；
+ * ① 业务配置（biz_config，valueType 驱动控件形态）——批量保存只发 dirty 键；
  * ② 敏感词库 CRUD（POST 三合一：新增/更新/删除 delete:true）。
  * 诚实口径：组名/键名/控件全部来自后端实测出参，不虚构原型里的「课程级配额表」
  * （后端无该端点，课程级配额只有全局键 ai.course_daily_quota）。
+ *
+ * ★ 2026-12-11 业主口径：
+ *   · 「教学周设置」整块迁到「基础数据 → 学期 → 编辑」；
+ *   · 「AI 能力配置」「调用配额」两组从本页删掉（`ai` / `quota`）。
+ *   本页只保留 cert / class / security / system 四组业务配置与敏感词库；
+ *   被移除组的键仍留在 biz_config（教师端仍会读取），只是不再在这里给管理员改。
  *
  * 11-03 参考业界设置页惯例（左侧分组导航/搜索/未保存守卫）增强：
  * - 左侧 sticky 分组锚点导航 + 滚动高亮（25 键一屏扫不完，导航是刚需）
@@ -61,8 +61,6 @@ const dirtyCount = computed(() => dirtyKeys.value.length);
 const saving = ref(false);
 
 const GROUP_TITLES: Record<string, string> = {
-  ai: 'AI 能力配置',
-  quota: '调用配额',
   cert: '认证参数（三重认证）',
   class: '课堂参数',
   security: '安全策略',
@@ -76,27 +74,22 @@ const GROUP_TITLES: Record<string, string> = {
 /**
  * 不在下方键值列表里渲染的组。
  *
- * `teaching`：页面顶部已有专门的「教学周设置」卡片（起始周 / 总周数 / 当前口径 / 撤销 / 保存），
- * 走的是 `PUT /admin/config/teaching-week` 这条带语义校验的接口。而下方列表是**原始键值编辑**，
- * 直接改 `teaching.week.from` 会绕过那道校验 —— 同一份数据两个入口、其中一个还能绕过校验，
- * 是 11-13 巡检实测出来的重复（截图里 `teaching 2 项` 与顶部卡片内容完全一样）。
+ * `teaching`（`teaching.week.from` / `teaching.week.count`）：**2026-12-11 起**这套教学周
+ * 由「基础数据 → 学期 → 编辑」里的「教学周设置」统一维护（走 `PUT /admin/config/teaching-week`
+ * 这条带语义校验的接口）。本页下方是**原始键值编辑**，直接改这两个键会绕过那道校验 ——
+ * 同一份数据两个入口、其中一个还能绕过校验，所以这里继续隐藏，避免重复与脏写。
+ *
+ * `ai` / `quota`：2026-12-11 业主口径「AI 能力配置和调用配额删掉」——两组整块从本页移除。
+ * 键本身仍在 biz_config（教师端 AiQuotaService 读取 ai.enabled / ai.daily_quota_per_user /
+ * ai.course_daily_quota），这里只是不再提供管理入口；要真正清掉数据需另行派单后端处理。
  */
-const HIDDEN_GROUPS = new Set(['teaching']);
-/**
- * 组级口径说明（业主 11-10 拍板：保留 ai/quota 两组并加说明，防止再被误认为属于「AI 工作台」页）。
- * 证据：教师端 AiQuotaService 真实消费 ai.enabled / ai.daily_quota_per_user / ai.course_daily_quota
- * ——这里是教师端 AI 能力的总开关与配额入口，与占位未开发的 AI 工作台页面无关。
- */
-const GROUP_SUBTITLES: Record<string, string> = {
-  ai: '教师端 AI 功能的总开关与模型选择——关闭后教师端 AI 能力整体停用；与「AI 工作台」页面无关（该页未开发）。',
-  quota: '教师端 AI 调用的每人 / 每课每日次数上限，超限即拦截（教师端配额服务实时读取）。'
-};
-const groupOrder = ['ai', 'quota', 'cert', 'class', 'security', 'system'];
+const HIDDEN_GROUPS = new Set(['teaching', 'ai', 'quota']);
+const groupOrder = ['cert', 'class', 'security', 'system'];
 const groups = computed(() => {
   const map = new Map<string, ConfigItem[]>();
   items.value.forEach(i => {
     const g = i.configGroup || 'other';
-    /* 已被专门的卡片接管的组不再进键值列表（见 HIDDEN_GROUPS 注释） */
+    /* 已隐藏的组不再进键值列表（见 HIDDEN_GROUPS 注释） */
     if (HIDDEN_GROUPS.has(g)) return;
     if (!map.has(g)) map.set(g, []);
     map.get(g)!.push(i);
@@ -118,8 +111,8 @@ const filteredGroups = computed(() => {
     .filter(([, list]) => list.length > 0);
 });
 const searchHitCount = computed(() => filteredGroups.value.reduce((n, [, list]) => n + list.length, 0));
-/** 键值列表里实际渲染的项数（不含被专门卡片接管的组）——顶部「共 N 项配置」按它算，
- *  否则会和屏幕上的条数对不上（items 含 teaching 2 项，但列表里不渲染） */
+/** 键值列表里实际渲染的项数（不含 teaching / ai / quota 等被隐藏的组）——顶部「共 N 项配置」按它算，
+ *  否则会和屏幕上的条数对不上（items 仍含这些组的键，但列表里不渲染） */
 const visibleItemCount = computed(() => groups.value.reduce((n, [, list]) => n + list.length, 0));
 
 /* ---------------- json 键即时校验（编辑时就该知道对不对，而不是保存才报） ---------------- */
@@ -353,74 +346,9 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   }
 }
 
-/* ------------------------------------------------------------------ *
- * 教学周全局设置（G8 / R-2 · 录音 A1）
- *   录音原话：「有的学校就是 1~18 周，有的 1~16 周，要能在后台去设置……设置了之后，
- *   所有的课就按照这个教学周来，就不用人去调了。」
- * ★ 这套接口不在 biz_config 25 键里（是独立端点 + 两个专用配置键），所以单独一块，
- *   不混进分组卡片；改的是全局默认，单门课的覆盖仍由开课记录维护。
- * ------------------------------------------------------------------ */
-const twProbe = ref<TeachingWeekProbe | 'probing'>('probing');
-const twLoading = ref(false);
-const twSaving = ref(false);
-const twForm = reactive({ weekFrom: 1, weekCount: 16 });
-const twIsDefault = ref(false);
-const twOverrides = ref<TeachingWeekOverride[]>([]);
-/** 已落库值（用来判"有没有改动"） */
-const twSaved = reactive({ weekFrom: 1, weekCount: 16 });
-const twDirty = computed(
-  () => twForm.weekFrom !== twSaved.weekFrom || twForm.weekCount !== twSaved.weekCount
-);
-
-async function loadTeachingWeek() {
-  twProbe.value = await probeTeachingWeek();
-  if (twProbe.value !== 'ready') return;
-  twLoading.value = true;
-  try {
-    const d = await getTeachingWeek();
-    const from = Number(d?.weekFrom ?? 1);
-    const count = Number(d?.weekCount ?? 16);
-    twForm.weekFrom = from;
-    twForm.weekCount = count;
-    twSaved.weekFrom = from;
-    twSaved.weekCount = count;
-    twIsDefault.value = d?.isDefault === true;
-    twOverrides.value = Array.isArray(d?.overrides) ? d.overrides : [];
-  } catch (e) {
-    // 探测通过但读失败（多半是权限点在探测与读取之间变了）⇒ 降级成 forbidden 提示，不弹红条
-    twProbe.value = 'forbidden';
-    ElMessage.warning(String((e as Error)?.message ?? '教学周配置读取失败'));
-  } finally {
-    twLoading.value = false;
-  }
-}
-
-async function submitTeachingWeek() {
-  if (!twDirty.value) return;
-  twSaving.value = true;
-  try {
-    await saveTeachingWeek({ weekFrom: twForm.weekFrom, weekCount: twForm.weekCount });
-    twSaved.weekFrom = twForm.weekFrom;
-    twSaved.weekCount = twForm.weekCount;
-    twIsDefault.value = false;
-    ElMessage.success(`已保存：第 ${twForm.weekFrom} 周起，共 ${twForm.weekCount} 周`);
-    void loadTeachingWeek();
-  } catch (e) {
-    ElMessage.error(String((e as Error)?.message ?? '教学周配置保存失败'));
-  } finally {
-    twSaving.value = false;
-  }
-}
-
-function resetTeachingWeek() {
-  twForm.weekFrom = twSaved.weekFrom;
-  twForm.weekCount = twSaved.weekCount;
-}
-
 onMounted(() => {
   fetchConfigs();
   fetchWords();
-  void loadTeachingWeek();
   window.addEventListener('scroll', onScrollSpy, { passive: true });
   window.addEventListener('beforeunload', onBeforeUnload);
 });
@@ -447,63 +375,8 @@ onUnmounted(() => {
   <!-- 搜索工具条：设置项过 20 个后搜索是标配；命中数可见，空态即「没有匹配项」而非空白 -->
   <div class="cfg-toolbar">
     <el-input v-model="configSearch" clearable placeholder="搜索配置键或说明（如 ai. / 配额）" style="width: 300px" />
-    <span v-if="configSearch.trim()" class="small muted">命中 {{ searchHitCount }} 项配置（跨键名与说明匹配）</span>
-    <span v-else class="small muted">共 {{ visibleItemCount }} 项配置 · {{ groups.length }} 组 · 改动后点右上「保存全部」一次提交</span>
-  </div>
-
-  <!-- 教学周全局设置（G8/R-2 · 录音 A1）：独立端点，不属于 biz_config 分组，单列一块 -->
-  <div class="card card-pad tw-card">
-    <div class="card-title">
-      教学周设置
-      <span class="small muted" style="margin-left: 8px; font-weight: 400">
-        全局默认——新建排课时按它带出；单门课可在开课记录里单独覆盖
-      </span>
-    </div>
-
-    <div v-if="twProbe === 'probing'" class="small muted tw-hint">正在探测教学周接口…</div>
-
-    <div v-else-if="twProbe === 'absent'" class="ids-warn">
-      当前后端包未提供教学周设置接口（<code>GET /api/v1/admin/config/teaching-week</code> 返回「No static resource」）。
-      该接口已在后端源码实现，换包后本区块自动启用；在此之前，排课仍按所选学期的起止日期折算周数上限。
-    </div>
-
-    <div v-else-if="twProbe === 'forbidden'" class="ids-warn">
-      接口已在线，但当前账号缺权限点 <code>admin:config:teachingWeekQuery</code>。
-      该权限点已在 <code>sys_menu</code> 登记（菜单 3362）并授权给平台管理员（role 100），
-      所以出现此提示说明登录的是**其他角色**——找平台管理员为该角色勾选该权限即可，不是接口故障。
-    </div>
-
-    <div v-else v-loading="twLoading" class="tw-body">
-      <div class="tw-field">
-        <span class="tw-label">起始教学周</span>
-        <el-input-number v-model="twForm.weekFrom" :min="1" :max="25" :step="1" step-strictly style="width: 130px" :disabled="!canEditTeachingWeek" />
-        <span class="small muted">从第几周开始算作第 1 个教学周</span>
-      </div>
-      <div class="tw-field">
-        <span class="tw-label">教学总周数</span>
-        <el-input-number v-model="twForm.weekCount" :min="1" :max="30" :step="1" step-strictly style="width: 130px" :disabled="!canEditTeachingWeek" />
-        <span class="small muted">学期共几周（1~30）；16 / 18 是常见口径</span>
-      </div>
-      <div class="tw-field">
-        <span class="tw-label">当前口径</span>
-        <span class="tw-summary">
-          第 {{ twForm.weekFrom }} ~ {{ twForm.weekFrom + twForm.weekCount - 1 }} 周
-          <span v-if="twIsDefault" class="badge badge-neutral" title="biz_config 里还没有这两个键，这里显示的是后端缺省值">系统缺省</span>
-          <span v-else class="badge badge-neutral" title="已写入 biz_config 的 teaching.week.from / teaching.week.count">已自定义</span>
-        </span>
-      </div>
-      <div v-if="canEditTeachingWeek" class="tw-actions">
-        <el-button :disabled="!twDirty" @click="resetTeachingWeek">撤销</el-button>
-        <el-button type="primary" :loading="twSaving" :disabled="!twDirty" @click="submitTeachingWeek">
-          保存教学周
-        </el-button>
-      </div>
-      <div v-if="twOverrides.length" class="small muted tw-override">
-        另有 {{ twOverrides.length }} 门课在开课记录里单独设了周窗口，不受这里的全局默认影响（{{
-          twOverrides.slice(0, 3).map(o => o.courseName || o.courseId).join('、')
-        }}{{ twOverrides.length > 3 ? ' 等' : '' }}）。
-      </div>
-    </div>
+    <span v-if="configSearch.trim()" class="small muted">命中 {{ searchHitCount }} 项配置</span>
+    <span v-else class="small muted">共 {{ visibleItemCount }} 项配置 · {{ groups.length }} 组</span>
   </div>
 
   <div class="cfg-layout">
@@ -526,12 +399,10 @@ onUnmounted(() => {
       <div class="grid g2">
         <div v-for="[g, list] in filteredGroups" :id="`cfg-g-${g}`" :key="g" class="card card-pad cfg-section">
           <div class="card-title">{{ GROUP_TITLES[g] ?? g }}<span class="small muted" style="margin-left: 8px; font-weight: 400">{{ list.length }} 项</span></div>
-          <div v-if="GROUP_SUBTITLES[g]" class="small muted cfg-group-sub">{{ GROUP_SUBTITLES[g] }}</div>
       <div v-for="i in list" :key="i.configKey" class="cfg-row">
         <div class="cfg-info">
           <div class="cfg-key">
             {{ i.remark || i.configKey }}
-            <el-tag v-if="i.configGroup === 'ai' && i.configKey === 'ai.provider'" size="small" type="success" effect="plain" class="cfg-tag">主模型</el-tag>
             <!-- 锁定项必须说明原因，不能只灰掉：title + 徽标双重提示 -->
             <span v-if="i.editable === 0" class="badge badge-neutral" title="系统锁定项：由部署配置统一管理，页面只读">锁定</span>
             <!-- json 即时校验：编辑时就显示合法/非法，不用等保存报错 -->
@@ -571,7 +442,7 @@ onUnmounted(() => {
     <!-- 敏感词库（C-9/C-10） -->
     <div :id="WORDS_SECTION_ID" class="card card-pad cfg-wide">
       <div class="between">
-        <div class="card-title">敏感词库<span class="small muted" style="margin-left: 8px; font-weight: 400">命中后按处置策略作用于聊天/作业文本</span></div>
+        <div class="card-title">敏感词库<span class="small muted" style="margin-left: 8px; font-weight: 400">作用于聊天 / 作业文本</span></div>
         <div class="toolbar-right">
           <el-input v-model="wordSearchInput" clearable placeholder="搜索命中词…" style="width: 150px" size="small" />
           <el-select v-model="categoryFilter" style="width: 120px" @change="wordPage = 1">
@@ -629,9 +500,9 @@ onUnmounted(() => {
     <div class="card card-pad">
       <div class="card-title">配置变更审计</div>
       <div class="small muted">
-        本页所有配置与敏感词变更均写入操作日志（操作人 / 时间 / 变更前后值），可在
+        配置与敏感词变更都会写入操作日志，可在
         <RouterLink class="name-link" to="/admin/logs">系统日志</RouterLink>
-        页按操作日志类型查看，满足管理端审计要求。批量保存只提交有改动的键，未改动的项不产生审计记录。
+        页查看。
       </div>
     </div>
       </div>
@@ -723,9 +594,6 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
 }
-.cfg-tag {
-  flex: none;
-}
 .cfg-value {
   flex: none;
   text-align: right;
@@ -757,44 +625,6 @@ onUnmounted(() => {
   gap: 12px;
   margin-bottom: 16px;
   flex-wrap: wrap;
-}
-/* 教学周设置块（G8/R-2 · 录音 A1）：独立端点，单列一块放在分组卡片之前 */
-.tw-card {
-  margin-bottom: 16px;
-}
-.tw-hint {
-  padding: 6px 0;
-}
-.tw-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.tw-field {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.tw-label {
-  width: 84px;
-  flex: none;
-  font-size: 13px;
-  color: var(--ink-700, #374151);
-}
-.tw-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--ink-800, #1f2937);
-}
-.tw-actions {
-  display: flex;
-  gap: 8px;
-}
-.tw-override {
-  line-height: 1.7;
 }
 /* 左导航 + 主内容两栏；≤1100px 收掉导航（窄屏优先保内容宽度，与全站 1024 断点策略一致） */
 .cfg-layout {

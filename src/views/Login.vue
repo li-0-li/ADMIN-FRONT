@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { apiCaptcha } from '@/api/auth';
 import ZkIcon from '@/components/ZkIcon.vue';
 import { useUserStore } from '@/store/user';
 
-const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
 
@@ -24,10 +23,6 @@ const mode = ref<'pwd' | 'mail' | 'phone'>('pwd');
 const form = reactive({ username: '', password: '', code: '' });
 const captcha = reactive({ enabled: false, uuid: '', img: '' });
 const loading = ref(false);
-
-const hint = computed(() =>
-  role.value === 'admin' ? '以管理员身份登录，进入管理后台' : '本工程为管理端前端，仅支持管理员登录'
-);
 
 function pickRole(key: 'admin' | 'teacher' | 'student') {
   role.value = key;
@@ -102,7 +97,6 @@ async function onLogin() {
 
       <div class="auth-form">
         <h2>欢迎回来</h2>
-        <p class="sub">{{ hint }}</p>
 
         <div class="mtab-wrap">
           <span class="pilltabs">
