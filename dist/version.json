@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "bf0d108933647eeea50fb0e15606b4f63aebf74c",
-  "commitShort": "bf0d108",
-  "commitTime": "2026-12-11T15:12:19+08:00",
-  "commitSubject": "style(admin): 优化系统状态监控页布局与日志块",
-  "buildTime": "2026-12-11T07:17:06.195Z",
-  "worktreeDirty": true,
+  "commit": "ea035be558e4c2996cacdab21a5e55b0484ab260",
+  "commitShort": "ea035be",
+  "commitTime": "2026-12-11T17:42:14+08:00",
+  "commitSubject": "feat(admin): 资源预览页支持 Word 在线预览（含旧版 .doc）",
+  "buildTime": "2026-12-11T09:42:23.355Z",
+  "worktreeDirty": false,
   "builder": "vite/zk-build-version"
 }
