@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "a13b19c8adde3546d73cb3e47e78c435419a8d09",
-  "commitShort": "a13b19c",
-  "commitTime": "2026-12-11T13:59:40+08:00",
-  "commitSubject": "build(admin): 重建产物（弹窗教师显示姓名修复）",
-  "buildTime": "2026-12-11T06:34:29.372Z",
+  "commit": "cf2eda229ba9c0261422895c5f3d3cc1d47934b4",
+  "commitShort": "cf2eda2",
+  "commitTime": "2026-12-11T14:35:06+08:00",
+  "commitSubject": "feat(admin): 清理页面提示文案，导出统一为先筛后导并补齐全部选项",
+  "buildTime": "2026-12-11T06:50:16.960Z",
   "worktreeDirty": true,
   "builder": "vite/zk-build-version"
 }
