@@ -140,13 +140,6 @@ h1,h2,h3,h4{margin:0; font-weight:700; color:var(--ink-900)}
 }
 .topbar .logo svg{width:18px;height:18px}
 .topbar .spacer{flex:1}
-.topbar .icon-btn{
-  width:34px;height:34px;border-radius:var(--r-md);border:none;background:transparent;
-  color:var(--ink-500);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;position:relative;
-}
-.topbar .icon-btn:hover{background:var(--bg-soft); color:var(--ink-900)}
-.topbar .icon-btn svg{width:18px;height:18px}
-.topbar .icon-btn .dot{position:absolute;top:6px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--error);border:1.5px solid #fff}
 .topbar .user{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--ink-700)}
 
 .sidebar{

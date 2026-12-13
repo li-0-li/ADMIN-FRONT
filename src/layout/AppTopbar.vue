@@ -44,10 +44,6 @@ function onCommand(cmd: string) {
       <span>{{ BRAND_TITLE }}</span>
     </div>
     <div class="spacer" />
-    <button class="icon-btn" title="消息通知" @click="notImplemented('消息中心')">
-      <ZkIcon name="bell" :size="18" />
-      <span class="dot" />
-    </button>
     <el-dropdown trigger="click" @command="onCommand">
       <div class="user" style="cursor: pointer" title="账号菜单">
         <span class="avatar sm">
