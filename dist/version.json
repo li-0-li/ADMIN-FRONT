@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "e46b81a311b70afe3b83ed6bd43d5acaaf62f03b",
-  "commitShort": "e46b81a",
-  "commitTime": "2026-12-11T17:42:31+08:00",
-  "commitSubject": "build(admin): 重建产物（资源预览支持 Word 在线预览，version 指向 ea035be）",
-  "buildTime": "2026-12-13T14:26:47.502Z",
-  "worktreeDirty": true,
+  "commit": "6f81b4c3f455e0e083eca490cdfe8debfed05bdd",
+  "commitShort": "6f81b4c",
+  "commitTime": "2026-12-13T23:01:04+08:00",
+  "commitSubject": "feat(login): 统一登录页，选身份可直达其它端",
+  "buildTime": "2026-12-13T15:03:09.255Z",
+  "worktreeDirty": false,
   "builder": "vite/zk-build-version"
 }
