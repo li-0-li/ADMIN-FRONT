@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "6f81b4c3f455e0e083eca490cdfe8debfed05bdd",
-  "commitShort": "6f81b4c",
-  "commitTime": "2026-12-13T23:01:04+08:00",
-  "commitSubject": "feat(login): 统一登录页，选身份可直达其它端",
-  "buildTime": "2026-12-13T15:03:09.255Z",
+  "commit": "9310ee29b14e667f28b02470d0d82289db6d0373",
+  "commitShort": "9310ee2",
+  "commitTime": "2026-12-14T00:46:02+08:00",
+  "commitSubject": "fix(admin): 去掉顶栏消息铃铛入口",
+  "buildTime": "2026-12-13T16:48:15.947Z",
   "worktreeDirty": false,
   "builder": "vite/zk-build-version"
 }
