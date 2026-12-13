@@ -2,11 +2,11 @@
   "app": "ADMIN-FRONT",
   "base": "/admin/",
   "branch": "main",
-  "commit": "ea035be558e4c2996cacdab21a5e55b0484ab260",
-  "commitShort": "ea035be",
-  "commitTime": "2026-12-11T17:42:14+08:00",
-  "commitSubject": "feat(admin): 资源预览页支持 Word 在线预览（含旧版 .doc）",
-  "buildTime": "2026-12-11T09:42:23.355Z",
-  "worktreeDirty": false,
+  "commit": "e46b81a311b70afe3b83ed6bd43d5acaaf62f03b",
+  "commitShort": "e46b81a",
+  "commitTime": "2026-12-11T17:42:31+08:00",
+  "commitSubject": "build(admin): 重建产物（资源预览支持 Word 在线预览，version 指向 ea035be）",
+  "buildTime": "2026-12-13T14:26:47.502Z",
+  "worktreeDirty": true,
   "builder": "vite/zk-build-version"
 }
